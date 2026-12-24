@@ -41,7 +41,7 @@ function clefFrom(sym: Sym, s: StaffLines, p: PageSymbols): Clef | null {
   };
   if (!oct) {
     for (const w of p.words) if (/^\(?8\)?$/.test(w.text)) near(w.x0, w.x1, w.y0, w.y1);
-    for (const d of p.syms) if ((d.cls === 'd8' || d.cls === 't8') && d.y1 - d.y0 < s.sp * 1.9) near(d.x0, d.x1, d.y0, d.y1);
+    for (const d of p.syms) if ((d.cls === 'd8' || d.cls === 't8') && d.conf > 0.7 && d.y1 - d.y0 < s.sp * 1.9) near(d.x0, d.x1, d.y0, d.y1);
   }
   const kind = sym.cls[4] as Clef['kind'];
   // G4 = 32, F3 = 24, C4 = 28, counted in letters.
@@ -129,11 +129,13 @@ export class PageLayout {
     const { p } = this;
     const heads = [...owner.keys()].filter((h) => h.cls !== 'whole' && h.cls !== 'breve').sort((a, b) => a.rx - b.rx);
     const stems: Stem[] = [];
+    // In a picture a stem fades out before it reaches its note.
+    const slack = p.exact ? 0.42 : 0.95;
     for (const v of p.vlines) {
       const near = heads.filter((h) => {
         const sp = p.staves[owner.get(h)!].sp;
         const edge = Math.min(Math.abs(v.x - h.x0), Math.abs(v.x - h.x1));
-        return edge < sp * 0.3 && h.ry > v.y0 - sp * 0.42 && h.ry < v.y1 + sp * 0.42;
+        return edge < sp * (p.exact ? 0.3 : 0.42) && h.ry > v.y0 - sp * slack && h.ry < v.y1 + sp * slack;
       });
       if (!near.length) continue;
       const s = p.staves[owner.get(near[0])!];
@@ -162,7 +164,8 @@ export class PageLayout {
   }
 
   private isBarAt(v: VLine, s: StaffLines): boolean {
-    return Math.abs(v.y0 - s.lines[0]) < s.sp * 0.25 && Math.abs(v.y1 - s.lines[4]) < s.sp * 0.25;
+    const e = s.sp * (this.p.exact ? 0.25 : 0.45);
+    return Math.abs(v.y0 - s.lines[0]) < e && Math.abs(v.y1 - s.lines[4]) < e;
   }
 
   /** A head touching two stems belongs to both only when it is a real unison. */
@@ -330,9 +333,9 @@ export class PageLayout {
     st.forEach((s, i) => {
       for (const v of p.vlines) {
         if (v.x < s.x0 - sp * 0.6 || v.x > s.x1 + sp * 0.6) continue;
-        if (v.y0 > s.lines[0] + s.sp * 0.3 || v.y1 < s.lines[4] - s.sp * 0.3) continue;
+        if (v.y0 > s.lines[0] + s.sp * (p.exact ? 0.3 : 0.5) || v.y1 < s.lines[4] - s.sp * (p.exact ? 0.3 : 0.5)) continue;
         // It ends on a staff line — its own staff's, or another's it runs on to.
-        const onEdge = (y: number, k: 0 | 4) => p.staves.some((q) => Math.abs(y - q.lines[k]) < q.sp * 0.45);
+        const onEdge = (y: number, k: 0 | 4) => p.staves.some((q) => Math.abs(y - q.lines[k]) < q.sp * (p.exact ? 0.45 : 0.7));
         const [top, foot] = [onEdge(v.y0, 0), onEdge(v.y1, 4)];
         // Between staves a barline may be interrupted to let words through, but only between them.
         const loose = (top && i + 1 < st.length && v.y1 < st[i + 1].lines[0] && v.y1 > s.lines[4] + sp * 0.5) || (foot && i > 0 && v.y0 > st[i - 1].lines[4] && v.y0 < s.lines[0] - sp * 0.5);
@@ -462,7 +465,7 @@ export class PageLayout {
     }
     // A black or half head with no stem: believable on the staff, where the stem was simply lost.
     for (const h of loose.filter((q) => q.cls === 'black' || q.cls === 'half')) {
-      if (h.conf < 0.85 || !inBand(h.ry, 0.6)) continue;
+      if (h.conf < (p.exact ? 0.85 : 0.75) || !inBand(h.ry, 0.6)) continue;
       addEv(
         { x: h.rx, y: h.ry, kind: 'chord', base: h.cls === 'half' ? 1 : 2, dots: 0, tuplet: null, stem: 0, group: -1, grace: h.scale < 0.82, heads: [headOf(h, 0)] },
         [h], h.rx,

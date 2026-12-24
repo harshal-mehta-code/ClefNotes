@@ -179,12 +179,18 @@ function crests(m: Maps, name: string, along: 'x' | 'y', cut: number, gap: numbe
     for (const c of free) next.push([[t, c]]);
     live = next;
   }
-  return done.concat(live);
+  // A faint stretch may link two sure ones; it may not stand alone.
+  return done.concat(live).filter((s) => median(s.map(([t, c]) => at(t, Math.round(c)))) >= 118);
 }
 
 function strokes(m: Maps, ink: Ink): VLine[] {
   const out: VLine[] = [];
-  for (const s of crests(m, 'stroke', 'y', 128, 2, 0.9)) {
+  const sure = m.data.subarray(MAPS.indexOf('stroke') * m.w * m.h);
+  for (const s of crests(m, 'stroke', 'y', 100, 2, 0.9)) {
+    const weak = ([t, c]: [number, number]) => sure[t * m.w + Math.round(c)] < 128;
+    while (s.length && weak(s[0])) s.shift();
+    while (s.length && weak(s[s.length - 1])) s.pop();
+    if (!s.length) continue;
     const y0 = (s[0][0] - 0.5) * CELL;
     const y1 = (s[s.length - 1][0] + 0.5) * CELL;
     if (y1 - y0 < SP * 0.8) continue;
@@ -194,24 +200,27 @@ function strokes(m: Maps, ink: Ink): VLine[] {
     for (const [t, c] of s) {
       const y = t * CELL;
       if (y >= ink.h) continue;
-      const cx = Math.round(c * CELL);
-      let sum = 0;
-      let top = 0.3;
-      for (let u = Math.max(0, cx - 4); u <= Math.min(ink.w - 1, cx + 4); u++) {
-        const v = ink.d[y * ink.w + u];
-        sum += v;
-        if (v > top) top = v;
-      }
-      ws.push(sum / top);
+      let cx = Math.round(c * CELL);
+      const o = y * ink.w;
+      if (cx > 0 && ink.d[o + cx - 1] > ink.d[o + cx]) cx--;
+      else if (ink.d[o + cx + 1] > ink.d[o + cx]) cx++;
+      const half = Math.max(0.2, ink.d[o + cx] * 0.5);
+      let l = cx;
+      let r = cx;
+      while (l > 0 && cx - l < 8 && ink.d[o + l - 1] > half) l--;
+      while (r < ink.w - 1 && r - cx < 8 && ink.d[o + r + 1] > half) r++;
+      ws.push(r - l + 1);
     }
-    out.push({ x, y0, y1, w: median(ws) });
+    // Where it passes through noteheads it looks as wide as they are; the narrow part is the truth.
+    ws.sort((a, b) => a - b);
+    out.push({ x, y0, y1, w: ws[ws.length >> 2] ?? 1 });
   }
   return out;
 }
 
 function beams(m: Maps): Beam[] {
   const out: Beam[] = [];
-  for (const s of crests(m, 'beam', 'x', 128, 3, 0.9)) {
+  for (const s of crests(m, 'beam', 'x', 96, 3, 0.9)) {
     if (s.length < U * 0.7) continue;
     // A straight line through the crest.
     const n = s.length;
@@ -227,7 +236,7 @@ function beams(m: Maps): Beam[] {
 }
 
 function arcs(m: Maps): Curve[] {
-  const parts = crests(m, 'arc', 'x', 112, 3, 1.2).filter((s) => s.length >= 3);
+  const parts = crests(m, 'arc', 'x', 96, 3, 1.2).filter((s) => s.length >= 3);
   parts.sort((a, b) => a[0][0] - b[0][0]);
   const fit = (s: Array<[number, number]>) => {
     // y = a + bt + ct², by least squares about the middle.
@@ -328,6 +337,79 @@ export interface Picture {
   flat: Flat;
 }
 
+/**
+ * Lines that run the height of a stave, or join several, are certain enough to be read off the ink
+ * itself: they must be there from top to bottom, narrow, and in the same place on every stave.
+ */
+function uprightRules(ink: Ink, staves: StaffLines[], lines: VLine[], syms: Sym[]): VLine[] {
+  const { d, w } = ink;
+  const dark = (x: number, y: number) => {
+    const o = y * w + x;
+    return Math.max(d[o - 1], d[o], d[o + 1]);
+  };
+  const share = (x: number, y0: number, y1: number) => {
+    let n = 0;
+    let hit = 0;
+    for (let y = Math.max(0, Math.round(y0)); y <= Math.min(ink.h - 1, y1); y++) {
+      n++;
+      if (dark(x, y) > 0.38) hit++;
+    }
+    return n ? hit / n : 0;
+  };
+  const out: VLine[] = [];
+  const add = (x: number, y0: number, y1: number) => {
+    if (!lines.concat(out).some((v) => Math.abs(v.x - x) < SP * 0.35 && v.y0 < y0 + SP * 0.4 && v.y1 > y1 - SP * 0.4)) out.push({ x, y0, y1, w: 1.5 });
+  };
+  // The line at the left that ties a system together.
+  const tied: boolean[] = [];
+  for (let i = 0; i + 1 < staves.length; i++) {
+    const a = staves[i];
+    const b = staves[i + 1];
+    let best = 0;
+    let at = 0;
+    const x0 = Math.min(a.x0, b.x0);
+    if (Math.abs(a.x0 - b.x0) < SP * 3)
+      for (let x = Math.max(1, Math.round(x0 - SP * 0.8)); x <= x0 + SP * 0.8; x++) {
+        const v = share(x, a.lines[4] + 2, b.lines[0] - 2);
+        if (v > best) {
+          best = v;
+          at = x;
+        }
+      }
+    tied[i] = best > 0.86;
+    if (tied[i]) add(at, a.lines[0], b.lines[4]);
+  }
+  // Barlines: the same column on every stave of the system.
+  for (let i = 0; i < staves.length;) {
+    let j = i;
+    while (j + 1 < staves.length && tied[j]) j++;
+    const st = staves.slice(i, j + 1);
+    i = j + 1;
+    if (st.length < 2) continue;
+    const x0 = Math.max(...st.map((s) => s.x0)) + SP * 3;
+    const x1 = Math.min(...st.map((s) => s.x1)) + SP * 0.5;
+    const score = new Float32Array(w);
+    for (let x = Math.max(4, Math.round(x0)); x < Math.min(w - 4, x1); x++) {
+      const v = st.map((s) => share(x, s.lines[0] + 1, s.lines[4] - 1)).sort((p, q) => p - q);
+      // It stops where the stave does, above the first and below the last.
+      const over = share(x, st[0].lines[0] - SP * 0.9, st[0].lines[0] - SP * 0.35);
+      const under = share(x, st[st.length - 1].lines[4] + SP * 0.35, st[st.length - 1].lines[4] + SP * 0.9);
+      const thin = st.every((s) => share(x - 4, s.lines[0] + 3, s.lines[4] - 3) < 0.75 || share(x + 4, s.lines[0] + 3, s.lines[4] - 3) < 0.75);
+      if (thin && over < 0.7 && under < 0.7) score[x] = st.length > 3 ? (v[1] + v[2]) / 2 : v[0];
+    }
+    for (let x = 4; x < w - 4; x++) {
+      if (score[x] < 0.93 || score[x] < score[x - 1] || score[x] <= score[x + 1]) continue;
+      let l = x;
+      while (score[l - 1] >= score[x]) l--;
+      // Figures one above another, or chords, can make a column of ink as well.
+      const mid = (l + x) / 2;
+      if (st.some((s) => syms.filter((q) => q.conf > 0.5 && q.cls !== 'dot' && q.ry > s.lines[0] - SP && q.ry < s.lines[4] + SP && Math.abs((q.x0 + q.x1) / 2 - mid) < SP * 0.75).length > (st.length > 2 ? 1 : 0))) continue;
+      for (const s of st) add(mid, s.lines[0], s.lines[4]);
+    }
+  }
+  return out;
+}
+
 /** Everything on a photographed page, or null when there is no music to be found on it. */
 export async function readPicture(g: Grey): Promise<Picture | null> {
   const flat = flatten(g);
@@ -335,10 +417,12 @@ export async function readPicture(g: Grey): Promise<Picture | null> {
   const ink = stretch(flat.ink);
   const maps = await look(ink);
   const syms = points(maps);
+  const vlines = strokes(maps, ink);
+  vlines.push(...uprightRules(ink, flat.staves, vlines, syms));
   return {
     flat,
     symbols: {
-      width: ink.w, height: ink.h, staves: flat.staves, syms, vlines: strokes(maps, ink), hlines: ledgers(ink, flat.staves, syms),
+      width: ink.w, height: ink.h, staves: flat.staves, syms, vlines, hlines: ledgers(ink, flat.staves, syms),
       beams: beams(maps), curves: arcs(maps), slants: [], words: [], exact: false,
     },
   };
