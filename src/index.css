@@ -308,10 +308,10 @@
   }
   .toasts {
     @apply pointer-events-none fixed inset-x-0 z-50 flex flex-col items-center gap-2 px-4;
-    bottom: calc(92px + env(safe-area-inset-bottom));
+    bottom: calc(142px + env(safe-area-inset-bottom));
   }
   .toast {
-    @apply pointer-events-auto flex max-w-[560px] items-center gap-4 border-[1.5px] border-ink bg-panel px-4 py-3 leading-snug shadow-stamp-sm;
+    @apply pointer-events-auto flex max-w-[560px] items-center gap-4 font-display border-[1.5px] border-ink bg-panel px-4 py-3 leading-snug shadow-stamp-sm;
     font-size: 14.5px;
   }
   .readout {

@@ -377,7 +377,7 @@ export default function Score() {
         <Title />
         {list.length > 0 && !editing && (
           <button className="doubt" onClick={nextDoubt} title="Bars whose beats do not add up. Tap to go through them.">
-            {list.length}<span className="hidden sm:inline"> bar{list.length > 1 ? 's' : ''}</span> to check
+            <span>{list.length}<span className="hidden sm:inline"> bar{list.length > 1 ? 's' : ''}</span> to check</span>
           </button>
         )}
         <div className="hidden items-center sm:flex">

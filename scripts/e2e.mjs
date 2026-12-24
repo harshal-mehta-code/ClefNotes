@@ -4,7 +4,7 @@
  *   npm run build && npm run test:app
  */
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 
 const PORT = 5321;
@@ -217,6 +217,47 @@ await Promise.all([
     await pick('IMG_1.png', 'image/png', Buffer.from(blank, 'base64'));
     await page.waitForSelector('[role=alert]:has-text("No staves")');
   }).then(() => 0),
+
+  test('reads a photograph, and takes another page', {}, async (page) => {
+    page.setDefaultTimeout(60_000);
+    const photo = 'test/pictures/example-photo.jpg';
+    await page.setInputFiles('input[type=file][multiple]', photo);
+    await page.waitForSelector('.heads');
+    const count = () => page.evaluate(() => window.clefnotes.store.getState().open.music.notes.length);
+    const n = await count();
+    ok(`about 192 notes, not ${n}`, n > 180 && n < 200);
+    // The page is shown flat and clean, not as the camera saw it.
+    ok('page is drawn', await page.evaluate(() => [...document.images].some((i) => i.complete && i.naturalWidth > 1000)));
+    await tap(page, 3);
+    ok('a note answers', (await readout(page)).length > 0);
+    await page.click('[aria-label="More"]');
+    await page.setInputFiles('input[type=file].sr-only', 'test/pictures/example-scan.jpg');
+    await page.waitForFunction((n) => window.clefnotes.store.getState().open.music.notes.length > n * 1.8, n);
+    eq('pages', await page.evaluate(() => window.clefnotes.store.getState().open.work.pages.length), 2);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/photo.png` });
+  }),
+
+  test('brings over what an older version saved', {}, async (page) => {
+    page.setDefaultTimeout(60_000);
+    const image = `data:image/jpeg;base64,${readFileSync('test/pictures/example-scan.jpg').toString('base64')}`;
+    await page.waitForFunction(() => window.clefnotes);
+    await page.evaluate((image) => new Promise((done, fail) => {
+      const open = indexedDB.open('clefnotes');
+      open.onerror = fail;
+      open.onsuccess = () => {
+        const t = open.result.transaction('scores', 'readwrite');
+        t.objectStore('scores').put({ id: 'old1', title: 'From before', addedAt: 1, openedAt: 1, pages: [{ image }] });
+        t.oncomplete = () => (open.result.close(), done());
+      };
+    }), image);
+    await page.reload();
+    await page.waitForSelector('text=saved before ClefNotes could read rhythm');
+    await page.click('button:has-text("Read")');
+    await page.waitForSelector('h3:has-text("From before")');
+    eq('nothing left to bring over', await page.locator('text=saved before ClefNotes').count(), 0);
+    await page.click('h3:has-text("From before")');
+    await page.waitForSelector('.heads');
+  }),
 
   test('names, transposing and saving', {}, async (page) => {
     await example(page);

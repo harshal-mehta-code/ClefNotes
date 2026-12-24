@@ -117,6 +117,8 @@ export class PageLayout {
             return !hlines.some((l) => Math.abs(l.y - y) < s.sp * 0.2 && l.x0 < h.rx && l.x1 > h.rx);
           }).length;
           c += missing * 2.5;
+          // No ledger line at all where there must be one: a note in the words, as in "♩ = 76".
+          if (!this.p.exact && lines.length && missing === lines.length) c += 4;
         }
         if (c < cost) {
           cost = c;

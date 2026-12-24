@@ -20,6 +20,8 @@ export interface Ink {
   d: Float32Array;
   w: number;
   h: number;
+  /** How bright the paper is, square by square. */
+  paper?: { d: Float32Array; w: number; h: number; B: number };
 }
 export interface Flat {
   ink: Ink;
@@ -91,7 +93,54 @@ export function inkOf(g: Grey): Ink {
       out[y * w + x] = v < 0 ? 0 : v;
     }
   }
-  return { d: out, w, h };
+  return { d: out, w, h, paper: { d: bg, w: bw, h: bh, B } };
+}
+
+/**
+ * What lies round the sheet: a darker table reaching in from the edges of the picture. Nothing, if
+ * the picture is all paper or the two cannot be told apart.
+ */
+function table(p: NonNullable<Ink['paper']>): Uint8Array | null {
+  const lit = Array.from(p.d).sort((a, b) => a - b);
+  const page = lit[(lit.length * 0.6) | 0];
+  // The split that leaves the two sides most alike within.
+  let cut = 0;
+  let most = 0;
+  const N = lit.length;
+  const all = lit.reduce((a, b) => a + b, 0);
+  for (let i = 0, sum = 0; i < N - 1; i++) {
+    sum += lit[i];
+    const a = sum / (i + 1);
+    const b = (all - sum) / (N - i - 1);
+    const v = (i + 1) * (N - i - 1) * (b - a) ** 2;
+    if (v > most && b > a * 1.6) [most, cut] = [v, (a + b) / 2];
+  }
+  if (!cut || cut > page) return null;
+  const out = new Uint8Array(N);
+  const todo: number[] = [];
+  const visit = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= p.w || y >= p.h) return;
+    const i = y * p.w + x;
+    if (out[i] || p.d[i] > cut) return;
+    out[i] = 1;
+    todo.push(i);
+  };
+  for (let x = 0; x < p.w; x++) visit(x, 0), visit(x, p.h - 1);
+  for (let y = 0; y < p.h; y++) visit(0, y), visit(p.w - 1, y);
+  while (todo.length) {
+    const i = todo.pop()!;
+    const x = i % p.w;
+    const y = (i / p.w) | 0;
+    visit(x - 1, y), visit(x + 1, y), visit(x, y - 1), visit(x, y + 1);
+  }
+  // The edge of the sheet is blurred into the paper beside it.
+  const wide = out.slice();
+  const R = 5;
+  for (let y = 0; y < p.h; y++)
+    for (let x = 0; x < p.w; x++)
+      if (out[y * p.w + x])
+        for (let v = Math.max(0, y - R); v <= Math.min(p.h - 1, y + R); v++) for (let u = Math.max(0, x - R); u <= Math.min(p.w - 1, x + R); u++) wide[v * p.w + u] = 1;
+  return wide;
 }
 
 /** Shrink by averaging. `f` ≥ 1. */
@@ -555,6 +604,16 @@ export function flatten(g: Grey): Flat | null {
   staves = staves.filter((s) => s.x1 - s.x0 > long * 0.12 && quality(lines, s) > (s.x1 - s.x0 > long * 0.6 ? 0.18 : 0.42));
   if (!staves.length) return null;
   const mid = W / 2;
+  // Two readings of one stave, or one nested in another.
+  const once = () => staves.filter((s, i) => !staves.some((o, j) => j !== i && Math.abs(o.y[mid | 0] - s.y[mid | 0]) < sp * 3 && (quality(lines, o) > quality(lines, s) || (quality(lines, o) === quality(lines, s) && j < i))));
+  staves = once();
+  for (const s of staves) {
+    const g: Stave = { ...s, y: s.y.slice(), s: s.s.slice() };
+    unslip(lines, g, sp);
+    if (staves.some((o) => o !== s && Math.abs(o.y[mid | 0] - g.y[mid | 0]) < sp * 4) || quality(lines, g) < quality(lines, s) * 1.05) continue;
+    ends(lev, g);
+    Object.assign(s, g);
+  }
   // One that has slipped across its own lines: sheets bend all of a piece, so a neighbour that fits
   // well shows how this one ought to run.
   const fit = staves.map((s) => quality(lines, s));
@@ -577,7 +636,6 @@ export function flatten(g: Grey): Flat | null {
       if (q < fit[i] * 1.15 || staves.some((o) => o !== s && Math.abs(o.y[mid | 0] - best!.y[mid | 0]) < sp * 3)) continue;
       ends(lev, best);
       Object.assign(s, best);
-      fit[i] = q;
     }
   });
   // One lost halfway, under a run of chords, carries on beside its neighbours if the lines do.
@@ -602,8 +660,7 @@ export function flatten(g: Grey): Flat | null {
     }
   }
   staves.sort((a, b) => a.y[mid | 0] - b.y[mid | 0]);
-  // Two readings of one stave, or one nested in another.
-  staves = staves.filter((s, i) => !staves.some((o, j) => j !== i && Math.abs(o.y[mid | 0] - s.y[mid | 0]) < sp * 3 && (quality(lines, o) > quality(lines, s) || (quality(lines, o) === quality(lines, s) && j < i))));
+  staves = once();
 
   const tilt = uprights(lev, staves, sp);
 
@@ -825,6 +882,45 @@ function runs(t: Ink, s: Stave, k: number): number {
   return on / Math.max(1, n);
 }
 
+/**
+ * A stave can be followed along its own lines and still, somewhere under a run of notes, step from
+ * one line to the next. All along it, ask which shift puts five lines under five, and dislike steps.
+ */
+function unslip(t: Ink, s: Stave, sp: number, again = 3) {
+  const D = [-2, -1, 0, 1, 2];
+  const xs: number[] = [];
+  const cost: number[][] = [];
+  const half = Math.round(sp * 4);
+  for (let x = Math.round(s.x0 + sp); x < s.x1; x += Math.round(sp * 2)) {
+    const part = { ...s, x0: Math.max(s.x0, x - half), x1: Math.min(s.x1, x + half) };
+    const on = [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((k) => runs(t, part, k));
+    xs.push(x);
+    cost.push(D.map((d) => -[0, 1, 2, 3, 4].reduce((a, k) => a + on[k + d + 2], 0) / 5));
+  }
+  if (xs.length < 5) return;
+  const sum = cost.map((c) => c.slice());
+  const from: number[][] = [];
+  for (let i = 1; i < xs.length; i++) {
+    from.push([]);
+    D.forEach((d, a) => {
+      let best = 0;
+      D.forEach((e, b) => {
+        if (sum[i - 1][b] + Math.abs(d - e) * 0.6 < sum[i - 1][best] + Math.abs(d - D[best]) * 0.6) best = b;
+      });
+      from[i - 1].push(best);
+      sum[i][a] += sum[i - 1][best] + Math.abs(d - D[best]) * 0.6;
+    });
+  }
+  let a = sum[xs.length - 1].reduce((m, v, i, l) => (v < l[m] ? i : m), 0);
+  const path = [a];
+  for (let i = xs.length - 2; i >= 0; i--) path.unshift((a = from[i][a]));
+  if (path.every((k) => D[k] === 0)) return;
+  const ys = xs.map((x, i) => s.y[x] + D[path[i]] * s.s[x]);
+  grid(s.y, smooth(xs, ys, sp * 7));
+  for (let k = 0; k < 3; k++) refine(t, s, sp);
+  if (again) unslip(t, s, sp, again - 1);
+}
+
 /** Walk each end in or out to where the lines actually stop. */
 function ends(a: Ink, s: Stave) {
   // What a line of this stave looks like, measured where the stave is certain.
@@ -955,6 +1051,9 @@ export function develop(flat: Flat, zoom: number): Grey {
   seen.sort((a, b) => a - b);
   const black = Math.max(0.25, seen[(seen.length * 0.8) | 0] ?? 0.6);
   const d = new Uint8Array(w * h).fill(255);
+  const off = src.paper ? table(src.paper) : null;
+  // Never at the cost of the music: whatever is near a stave is drawn.
+  const near = (x: number, y: number) => flat.staves.some((s) => y > (s.lines[0] - SP * 5) * zoom && y < (s.lines[4] + SP * 5) * zoom && x > (s.x0 - SP * 2) * zoom && x < (s.x1 + SP) * zoom);
   for (let y = 0; y < h; y++) {
     const j = (y / M) | 0;
     const ty = y / M - j;
@@ -973,6 +1072,7 @@ export function develop(flat: Flat, zoom: number): Grey {
       const fv = v - vi;
       const k = (src.d[q] * (1 - fu) + src.d[q + 1] * fu) * (1 - fv) + (src.d[q + src.w] * (1 - fu) + src.d[q + src.w + 1] * fu) * fv;
       const t = Math.max(0, Math.min(1, (k / black - 0.12) / 0.78));
+      if (off && t > 0 && off[Math.min(src.paper!.h - 1, (vi / src.paper!.B) | 0) * src.paper!.w + Math.min(src.paper!.w - 1, (ui / src.paper!.B) | 0)] && !near(x, y)) continue;
       d[y * w + x] = 255 - 235 * t;
     }
   }
