@@ -235,6 +235,141 @@ function beams(m: Maps): Beam[] {
   return out;
 }
 
+/**
+ * Beams, from the ink. The tips of two stems either have a thick bar of black running from one to the
+ * other or they do not, and that is far surer than following a slanted line through a blurred map. What
+ * the network saw is kept only where it says something the ink was not asked about.
+ */
+function joinTips(ink: Ink, lines: VLine[], syms: Sym[], seen: Beam[]): Beam[] {
+  interface Tip { x: number; y: number; dir: 1 | -1; len: number; small: boolean; line: VLine }
+  const heads = syms.filter((s) => (s.cls === 'black' || s.cls === 'half' || s.cls === 'xhead') && s.conf > 0.4);
+  const tips: Tip[] = [];
+  for (const v of lines) {
+    if (v.y1 - v.y0 < SP * 1.6) continue;
+    const near = heads.filter((h) => Math.min(Math.abs(h.x0 - v.x), Math.abs(h.x1 - v.x)) < SP * 0.45 && h.ry > v.y0 - SP * 0.95 && h.ry < v.y1 + SP * 0.95);
+    if (!near.length) continue;
+    const up = Math.min(...near.map((h) => h.ry)) - v.y0;
+    const down = v.y1 - Math.max(...near.map((h) => h.ry));
+    if (Math.max(up, down) < SP * 1.2) continue;
+    const small = near.every((h) => h.scale < 0.82);
+    // Something like a head at either end: the end of a beam can look like one. Ask about both.
+    if (Math.min(...near.map((h) => h.ry)) < v.y0 + SP && Math.max(...near.map((h) => h.ry)) > v.y1 - SP && v.y1 - v.y0 > SP * 2) {
+      tips.push({ x: v.x, y: v.y0, dir: 1, len: v.y1 - v.y0, small, line: v }, { x: v.x, y: v.y1, dir: -1, len: v.y1 - v.y0, small, line: v });
+      continue;
+    }
+    if (up > down) tips.push({ x: v.x, y: v.y0, dir: 1, len: up, small, line: v });
+    if (down >= up) tips.push({ x: v.x, y: v.y1, dir: -1, len: down, small, line: v });
+  }
+  const at = (x: number, y: number) => {
+    const i = x | 0;
+    const j = y | 0;
+    if (i < 0 || j < 0 || i >= ink.w - 1 || j >= ink.h - 1) return 0;
+    const u = x - i;
+    const v = y - j;
+    const o = j * ink.w + i;
+    return (ink.d[o] * (1 - u) + ink.d[o + 1] * u) * (1 - v) + (ink.d[o + ink.w] * (1 - u) + ink.d[o + ink.w + 1] * u) * v;
+  };
+  // The network lets go of a stem where the first beam crosses it. Its ink goes on to the last.
+  const dark = (x: number, y: number) => Math.max(at(x - 1, y), at(x, y), at(x + 1, y));
+  for (const t of tips) {
+    let y = t.y;
+    for (let n = 0; n < SP * 3.5; n++) {
+      // One pale row is noise; two are the end.
+      if (dark(t.x, y - t.dir) < 0.38 && dark(t.x, y - 2 * t.dir) < 0.38) break;
+      y -= t.dir;
+    }
+    if (Math.abs(y - t.y) < SP * 0.15) continue;
+    t.y = y;
+    if (t.dir > 0) t.line.y0 = Math.min(t.line.y0, y);
+    else t.line.y1 = Math.max(t.line.y1, y);
+  }
+  tips.sort((a, b) => a.x - b.x);
+  /** How solidly a bar runs along a line: poor if it is broken anywhere, or no thicker than a rule. */
+  const solid = (xa: number, ya: number, xb: number, yb: number, half: number): number => {
+    const n = Math.max(4, Math.round(xb - xa));
+    const v: number[] = [];
+    for (let i = 0; i <= n; i++) {
+      const x = xa + ((xb - xa) * i) / n;
+      const y = ya + ((yb - ya) * i) / n;
+      v.push(Math.min(at(x, y - half), at(x, y), at(x, y + half)));
+    }
+    v.sort((a, b) => a - b);
+    return v[Math.floor(n * 0.12)];
+  };
+  const out: Beam[] = [];
+  const asked: Array<[Tip, Tip]> = [];
+  for (let i = 0; i < tips.length; i++) {
+    const a = tips[i];
+    for (let j = i + 1; j < tips.length; j++) {
+      const b = tips[j];
+      const dx = b.x - a.x;
+      if (dx > SP * 16) break;
+      if (b.dir !== a.dir || b.small !== a.small || dx < SP * 0.8) continue;
+      if (Math.abs(b.y - a.y) > Math.min(dx * 0.75, SP * 5)) continue;
+      const k = a.small ? 0.7 : 1;
+      const half = SP * 0.13 * k;
+      let best = 0;
+      let ya = 0;
+      let yb = 0;
+      for (let p = -0.2; p <= 0.7; p += 0.1)
+        for (let q = -0.2; q <= 0.7; q += 0.1) {
+          const y0 = a.y + a.dir * p * SP;
+          const y1 = b.y + a.dir * q * SP;
+          const v = solid(a.x + 1, y0, b.x - 1, y1, half) - 0.02 * Math.abs(p - q);
+          if (v > best) [best, ya, yb] = [v, y0, y1];
+        }
+      if (best < 0.25) asked.push([a, b]);
+      if (best > 0.42) {
+        out.push({ x0: a.x, x1: b.x, y0: ya, y1: yb, t: SP * 0.5 * k });
+        // Further beams, nearer the heads: right across, or a stub at either end.
+        for (let level = 1; level < 4; level++) {
+          let full = 0;
+          let off = 0;
+          for (let g = 0.66; g <= 0.92; g += 0.065) {
+            const d = a.dir * SP * k * (level === 1 ? g : g * level);
+            const v = solid(a.x + 1, ya + d, b.x - 1, yb + d, half);
+            if (v > full) [full, off] = [v, d];
+          }
+          if (full > 0.42) {
+            out.push({ x0: a.x, x1: b.x, y0: ya + off, y1: yb + off, t: SP * 0.5 * k });
+            continue;
+          }
+          const slope = (yb - ya) / dx;
+          const stub = Math.min(SP * 0.8 * k, dx * 0.4);
+          let any = false;
+          for (const [x0, x1] of [[a.x + 1.5, a.x + stub], [b.x - stub, b.x - 1.5]]) {
+            let s = 0;
+            let o = 0;
+            for (let g = 0.66; g <= 0.92; g += 0.065) {
+              const d = a.dir * SP * k * g * level;
+              const v = solid(x0, ya + (x0 - a.x) * slope + d, x1, ya + (x1 - a.x) * slope + d, half);
+              if (v > s) [s, o] = [v, d];
+            }
+            if (s <= 0.42) continue;
+            any = true;
+            const left = x0 < a.x + dx / 2;
+            const l = left ? a.x : b.x - stub * 1.3;
+            const r = left ? a.x + stub * 1.3 : b.x;
+            out.push({ x0: l, x1: r, y0: ya + (l - a.x) * slope + o, y1: ya + (r - a.x) * slope + o, t: SP * 0.5 * k });
+          }
+          if (!any) break;
+        }
+      }
+      // Beyond the next stem of its kind nothing can be joined to this one but through that.
+      if (best > 0.42 || Math.abs(b.y - a.y) < SP * 1.5) break;
+    }
+  }
+  for (const b of seen) {
+    const mid = (b.x0 + b.x1) / 2;
+    const y = (b.y0 + b.y1) / 2;
+    if (out.some((o) => mid > o.x0 - 2 && mid < o.x1 + 2 && Math.abs(o.y0 + ((mid - o.x0) / Math.max(1, o.x1 - o.x0)) * (o.y1 - o.y0) - y) < SP * 0.42)) continue;
+    // The ink was asked about this very place, and said no.
+    if (asked.some(([p, q]) => mid > p.x && mid < q.x && Math.abs((p.y + q.y) / 2 + p.dir * SP * 0.6 - y) < SP * 1.4)) continue;
+    out.push(b);
+  }
+  return out;
+}
+
 function arcs(m: Maps): Curve[] {
   const parts = crests(m, 'arc', 'x', 96, 3, 1.2).filter((s) => s.length >= 3);
   parts.sort((a, b) => a[0][0] - b[0][0]);
@@ -415,15 +550,23 @@ export async function readPicture(g: Grey): Promise<Picture | null> {
   const flat = flatten(g);
   if (!flat) return null;
   const ink = stretch(flat.ink);
-  const maps = await look(ink);
-  const syms = points(maps);
+  return { flat, symbols: interpret(ink, flat.staves, await look(ink)) };
+}
+
+/** Turn what the network saw, and the ink itself, into the marks the layout is read from. */
+export function interpret(ink: Ink, staves: StaffLines[], maps: Maps): PageSymbols {
+  let syms = points(maps);
   const vlines = strokes(maps, ink);
-  vlines.push(...uprightRules(ink, flat.staves, vlines, syms));
+  const beamed = joinTips(ink, vlines, syms, beams(maps));
+  // The end of a beam is black, slanted and about the size of a notehead.
+  const onBeam = new Set(syms.filter((h) => (h.cls === 'black' || h.cls === 'half') && beamed.some((b) => {
+    if (h.rx < b.x0 - SP * 0.2 || h.rx > b.x1 + SP * 0.2 || b.x1 - b.x0 < SP) return false;
+    return Math.abs(b.y0 + ((h.rx - b.x0) / (b.x1 - b.x0)) * (b.y1 - b.y0) - h.ry) < SP * 0.4;
+  })));
+  syms = syms.filter((h) => !onBeam.has(h));
+  vlines.push(...uprightRules(ink, staves, vlines, syms));
   return {
-    flat,
-    symbols: {
-      width: ink.w, height: ink.h, staves: flat.staves, syms, vlines, hlines: ledgers(ink, flat.staves, syms),
-      beams: beams(maps), curves: arcs(maps), slants: [], words: [], exact: false,
-    },
+    width: ink.w, height: ink.h, staves, syms, vlines, hlines: ledgers(ink, staves, syms),
+    beams: beamed, curves: arcs(maps), slants: [], words: [], exact: false,
   };
 }

@@ -1,14 +1,20 @@
 /* The mark-finder, run a row at a time.
  *
  * Every layer keeps only the last few rows of the one before, so a page needs a few megabytes rather
- * than hundreds, and nothing leaves the cache. Built twice by net.sh, with and without SIMD.
+ * than hundreds, and nothing leaves the cache. Built twice by export.py, with and without SIMD.
  */
 typedef float v4 __attribute__((vector_size(16), aligned(4)));
 typedef unsigned char u8;
 #define BLOCKS 5
 #define RING 32 /* rows kept; more than the widest reach, 2*2*4+1 */
 #define OUT 52
-static const int IN[BLOCKS] = {16, 32, 40, 40, 40}, TO[BLOCKS] = {32, 40, 40, 40, 40}, DIL[BLOCKS] = {1, 2, 3, 4, 1};
+/* Widths of the layers, multiples of four, given by export.py. */
+#ifndef A
+#define A 24
+#define B 48
+#define C 64
+#endif
+static const int IN[BLOCKS] = {A, B, C, C, C}, TO[BLOCKS] = {B, C, C, C, C}, DIL[BLOCKS] = {1, 2, 3, 4, 1};
 
 #define MAC(d, s, k, n) for (int c_ = 0; c_ < (n); c_ += 4) *(v4 *)((d) + c_) += *(const v4 *)((s) + c_) * (k)
 
@@ -23,12 +29,12 @@ static int CH[BLOCKS + 1];
 __attribute__((export_name("run"))) long run(const float *ink, int W, int H, const float *wt, float *work, u8 *out, const u8 *want) {
   int w = (W + 1) / 2, h = (H + 1) / 2;
   float *p = work;
-  CH[0] = 16;
+  CH[0] = A;
   for (int l = 0; l < BLOCKS; l++) CH[l + 1] = TO[l];
   for (int l = 0; l <= BLOCKS; l++) { ring[l] = p; p += (long)RING * w * CH[l]; }
-  float *zero = p; p += w * 40;
-  for (long i = 0; i < w * 40; i++) zero[i] = 0;
-  float *tmp = p; p += 40;
+  float *zero = p; p += w * C;
+  for (long i = 0; i < w * C; i++) zero[i] = 0;
+  float *tmp = p; p += C;
   int late[BLOCKS + 1]; late[0] = 0;
   for (int l = 0; l < BLOCKS; l++) late[l + 1] = late[l] + 2 * DIL[l];
 
@@ -36,10 +42,10 @@ __attribute__((export_name("run"))) long run(const float *ink, int W, int H, con
     const float *q = wt;
     if (t < h) {
       float *o = ROW(0, t);
-      const float *bias = q + 400;
-      for (int x = 0; x < w; x++, o += 16) {
-        v4 a[4];
-        for (int c = 0; c < 4; c++) a[c] = *(const v4 *)(bias + c * 4);
+      const float *bias = q + 25 * A;
+      for (int x = 0; x < w; x++, o += A) {
+        v4 a[A / 4];
+        for (int c = 0; c < A / 4; c++) a[c] = *(const v4 *)(bias + c * 4);
         for (int j = 0; j < 5; j++) {
           int Y = 2 * t + j - 2;
           if (Y < 0 || Y >= H) continue;
@@ -48,14 +54,14 @@ __attribute__((export_name("run"))) long run(const float *ink, int W, int H, con
             if (X < 0 || X >= W) continue;
             float s = ink[(long)Y * W + X];
             if (s == 0) continue;
-            const float *k = q + (j * 5 + i) * 16;
-            for (int c = 0; c < 4; c++) a[c] += *(const v4 *)(k + c * 4) * splat(s);
+            const float *k = q + (j * 5 + i) * A;
+            for (int c = 0; c < A / 4; c++) a[c] += *(const v4 *)(k + c * 4) * splat(s);
           }
         }
-        for (int c = 0; c < 4; c++) *(v4 *)(o + c * 4) = relu(a[c]);
+        for (int c = 0; c < A / 4; c++) *(v4 *)(o + c * 4) = relu(a[c]);
       }
     }
-    q += 416;
+    q += 26 * A;
     for (int l = 0; l < BLOCKS; l++) {
       int ci = IN[l], co = TO[l], d = DIL[l], y = t - late[l + 1];
       const float *dw = q, *pw = dw + 25 * ci, *bias = pw + ci * co;
@@ -72,7 +78,7 @@ __attribute__((export_name("run"))) long run(const float *ink, int W, int H, con
             for (int i = lo; i <= hi; i++) a += *(const v4 *)(r[j] + (long)(x + (i - 2) * d) * ci + c) * *(const v4 *)(dw + (j * 5 + i) * ci + c);
           *(v4 *)(tmp + c) = a;
         }
-        v4 a[10];
+        v4 a[C / 4];
         int n = co / 4;
         for (int c = 0; c < n; c++) a[c] = *(const v4 *)(bias + c * 4);
         for (int i = 0; i < ci; i++) {
@@ -86,15 +92,15 @@ __attribute__((export_name("run"))) long run(const float *ink, int W, int H, con
     }
     int y = t - late[BLOCKS];
     if (y < 0) continue;
-    const float *s = ROW(BLOCKS, y), *bias = q + 40 * OUT;
-    for (int x = 0; x < w; x++, s += 40) {
-      v4 a[13];
+    const float *s = ROW(BLOCKS, y), *bias = q + C * OUT;
+    for (int x = 0; x < w; x++, s += C) {
+      v4 a[OUT / 4];
       if (want && !want[(long)y * w + x]) continue;
-      for (int c = 0; c < 13; c++) a[c] = *(const v4 *)(bias + c * 4);
-      for (int i = 0; i < 40; i++) {
+      for (int c = 0; c < OUT / 4; c++) a[c] = *(const v4 *)(bias + c * 4);
+      for (int i = 0; i < C; i++) {
         v4 k = splat(s[i]);
         const v4 *m = (const v4 *)(q + i * OUT);
-        for (int c = 0; c < 13; c++) a[c] += m[c] * k;
+        for (int c = 0; c < OUT / 4; c++) a[c] += m[c] * k;
       }
       const float *z = (const float *)a;
       u8 *o = out + (long)y * w + x;

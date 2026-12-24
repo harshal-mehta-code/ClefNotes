@@ -1,5 +1,5 @@
 /** Runs the small network that finds marks in pictures. The arithmetic is WebAssembly; see scripts/omr/net.c. */
-import { BLOCKS, MAPS, PLAIN, SIMD, WEIGHTS } from './netdata';
+import { BLOCKS, MAPS, PLAIN, SIMD, SIZE, WEIGHTS } from './netdata';
 import type { Ink } from './flatten';
 
 const bytes = (b64: string): Uint8Array => {
@@ -49,7 +49,7 @@ export async function look(ink: Ink, want?: Uint8Array): Promise<Maps> {
   const mask = src + ink.d.length * 4;
   const out = mask + w * h;
   const work = (out + w * h * PLANES + 15) & ~15;
-  const need = work + (32 * (16 + 32 + 40 * 4) + 40) * w * 4 + 256;
+  const need = work + (32 * (SIZE[0] + SIZE[1] + SIZE[2] * 4) + SIZE[2]) * w * 4 + SIZE[2] * 4 + 64;
   const short = need - memory.buffer.byteLength;
   if (short > 0) memory.grow(Math.ceil(short / 65536));
   const f = new Float32Array(memory.buffer);

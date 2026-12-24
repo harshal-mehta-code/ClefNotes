@@ -545,8 +545,35 @@ export function flatten(g: Grey): Flat | null {
   staves = staves.filter((s) => s.x1 - s.x0 > long * 0.12 && quality(lines, s) > (s.x1 - s.x0 > long * 0.6 ? 0.18 : 0.42));
   if (!staves.length) return null;
   const mid = W / 2;
+  // Measured again now: the edge of a desk may have been the longest thing in the picture.
+  const span = Math.max(...staves.map((s) => s.x1 - s.x0));
+  // One that has slipped across its own lines: sheets bend all of a piece, so a neighbour that fits
+  // well shows how this one ought to run.
+  const fit = staves.map((s) => quality(lines, s));
+  const usual = median(fit);
+  staves.forEach((s, i) => {
+    if (fit[i] > usual * 0.8) return;
+    const by = staves.map((n, j) => ({ n, j, d: Math.abs(n.y[mid | 0] - s.y[mid | 0]) })).filter(({ n, j }) => j !== i && fit[j] > usual * 0.9 && n.x1 - n.x0 > span * 0.9).sort((a, b) => a.d - b.d).slice(0, 2);
+    for (const { n } of by) {
+      let top = 0;
+      let best: Stave | null = null;
+      for (let d = -2.4; d <= 2.4; d += 0.2) {
+        const rise = s.y[mid | 0] - n.y[mid | 0] + d * sp;
+        const g: Stave = { y: n.y.map((v) => v + rise), s: n.s.slice(), x0: n.x0, x1: n.x1 };
+        const q = quality(lines, g);
+        if (q > top) [top, best] = [q, g];
+      }
+      if (!best) continue;
+      for (let k = 0; k < 3; k++) refine(lines, best, sp);
+      const q = quality(lines, best);
+      if (q < fit[i] * 1.15 || staves.some((o) => o !== s && Math.abs(o.y[mid | 0] - best!.y[mid | 0]) < sp * 3)) continue;
+      ends(lev, best);
+      Object.assign(s, best);
+      fit[i] = q;
+    }
+  });
   // One lost halfway, under a run of chords, carries on beside its neighbours if the lines do.
-  const whole = staves.filter((s) => s.x1 - s.x0 > long * 0.93);
+  const whole = staves.filter((s) => s.x1 - s.x0 > span * 0.93);
   for (const s of whole.length ? staves : []) {
     if (whole.includes(s)) continue;
     const n = whole.reduce((a, b) => (Math.abs(a.y[mid | 0] - s.y[mid | 0]) < Math.abs(b.y[mid | 0] - s.y[mid | 0]) ? a : b));

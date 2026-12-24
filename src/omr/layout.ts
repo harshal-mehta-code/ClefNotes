@@ -29,7 +29,10 @@ const stepOf = (s: StaffLines, y: number) => (s.lines[4] - y) / (s.sp / 2);
 export const letterOf = (clef: Clef, step: number) => (((clef.base + step) % 7) + 7) % 7;
 
 function clefFrom(sym: Sym, s: StaffLines, p: PageSymbols): Clef | null {
-  const line = Math.round(stepOf(s, sym.ry) / 2) * 2;
+  let line = Math.round(stepOf(s, sym.ry) / 2) * 2;
+  // Nobody has printed a treble or a bass clef on any but its own line for a very long time.
+  if (!p.exact && sym.cls[4] === 'G') line = 2;
+  if (!p.exact && sym.cls[4] === 'F') line = 6;
   let oct = sym.cls.endsWith('8b') ? -1 : sym.cls.endsWith('8a') ? 1 : 0;
   const numbered = p.words.some((w) => /^\d+$/.test(w.text) && w.text !== '8' && w.x1 < s.x0 + s.sp * 4 && p.staves.some((q) => w.y1 < q.lines[0] && w.y1 > q.lines[0] - q.sp * 4));
   const near = (x0: number, x1: number, y0: number, y1: number) => {
@@ -41,7 +44,7 @@ function clefFrom(sym: Sym, s: StaffLines, p: PageSymbols): Clef | null {
   };
   if (!oct) {
     for (const w of p.words) if (/^\(?8\)?$/.test(w.text)) near(w.x0, w.x1, w.y0, w.y1);
-    for (const d of p.syms) if ((d.cls === 'd8' || d.cls === 't8') && d.conf > 0.7 && d.y1 - d.y0 < s.sp * 1.9) near(d.x0, d.x1, d.y0, d.y1);
+    for (const d of p.syms) if ((d.cls === 'd8' || d.cls === 't8') && d.conf > (p.exact ? 0.7 : 0.4) && d.y1 - d.y0 < s.sp * 1.9) near(d.x0, d.x1, d.y0, d.y1);
   }
   const kind = sym.cls[4] as Clef['kind'];
   // G4 = 32, F3 = 24, C4 = 28, counted in letters.
@@ -174,6 +177,15 @@ export class PageLayout {
     for (const s of stems) for (const h of s.heads) by.set(h, [...(by.get(h) ?? []), s]);
     for (const [h, list] of by) {
       if (list.length < 2) continue;
+      // In a picture a stem may have been allowed to reach a little past its end. Not to take another's note.
+      const past = (s: Stem) => Math.max(0, s.y0 - h.ry, h.ry - s.y1);
+      const least = Math.min(...list.map(past));
+      if (!this.p.exact) {
+        const over = list.filter((s) => past(s) > least + (h.y1 - h.y0) * 0.28 && s.heads.length > 1);
+        for (const s of over) s.heads = s.heads.filter((x) => x !== h);
+        for (const s of over) list.splice(list.indexOf(s), 1);
+        if (list.length < 2) continue;
+      }
       const proper = list.filter((s) => (s.dir > 0 ? Math.abs(s.x - h.x1) < Math.abs(s.x - h.x0) : Math.abs(s.x - h.x0) < Math.abs(s.x - h.x1)));
       const keep = proper.length ? proper : [list.reduce((a, b) => (a.heads.length <= b.heads.length ? a : b))];
       for (const s of list) if (!keep.includes(s)) s.heads = s.heads.filter((x) => x !== h);
@@ -864,6 +876,27 @@ export function addPages(f: Facts, pages: PageSymbols[], first: number) {
     f.ties.push(...l.ties);
   });
   lineUp(f.systems);
+  if (pages.some((p) => !p.exact)) agree(f);
+}
+
+
+/**
+ * A tenor clef's little 8 is easily lost in a photograph, but it is printed again at the start of every
+ * line. If a good share of the lines show it, the rest have it too; if hardly any do, none has.
+ */
+function agree(f: Facts) {
+  const first = f.systems.map((_, i) => f.measures.findIndex((m) => m.system === i));
+  const lines = Math.max(0, ...f.systems.map((s) => s.staves.length));
+  for (let l = 0; l < lines; l++) {
+    const clefs = f.systems.flatMap((s, i) => {
+      const k = s.lineOf.indexOf(l);
+      const c = k >= 0 && first[i] >= 0 ? f.measures[first[i]].staves[k].clefs[0] : undefined;
+      return c?.clef.kind === 'G' ? [c] : [];
+    });
+    const low = clefs.filter((c) => c.clef.oct < 0).length;
+    const oct = low >= Math.max(1, clefs.length * 0.35) ? -1 : 0;
+    for (const c of clefs) if (c.clef.oct <= 0) c.clef = { kind: 'G', base: 30 + oct * 7, oct };
+  }
 }
 
 /** Match the staves of systems of different sizes to one list of lines. */
