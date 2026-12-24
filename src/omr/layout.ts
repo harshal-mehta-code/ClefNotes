@@ -184,6 +184,14 @@ export class PageLayout {
         const over = list.filter((s) => past(s) > least + (h.y1 - h.y0) * 0.28 && s.heads.length > 1);
         for (const s of over) s.heads = s.heads.filter((x) => x !== h);
         for (const s of over) list.splice(list.indexOf(s), 1);
+        // Two voices a third apart: their heads touch, and each stem seems to run on into the other's.
+        const u = list.find((s) => s.dir > 0);
+        const d = list.find((s) => s.dir < 0);
+        if (u && d && (u.heads.length > 1 || d.heads.length > 1)) {
+          const loser = u.heads.length === 1 ? d : d.heads.length === 1 ? u : Math.abs(h.ry - u.tip) < Math.abs(h.ry - d.tip) ? d : u;
+          loser.heads = loser.heads.filter((x) => x !== h);
+          list.splice(list.indexOf(loser), 1);
+        }
         if (list.length < 2) continue;
       }
       const proper = list.filter((s) => (s.dir > 0 ? Math.abs(s.x - h.x1) < Math.abs(s.x - h.x0) : Math.abs(s.x - h.x0) < Math.abs(s.x - h.x1)));
@@ -349,7 +357,7 @@ export class PageLayout {
   private findBars(st: StaffLines[], stems: Stem[], sp: number) {
     const { p } = this;
     const stemSet = new Set(stems.filter((s) => s.heads.length).map((s) => `${s.x}|${s.y0}|${s.y1}`));
-    const found: Array<{ x: number; w: number; staff: number }> = [];
+    const found: Array<{ x: number; w: number; staff: number; stem: boolean }> = [];
     st.forEach((s, i) => {
       for (const v of p.vlines) {
         if (v.x < s.x0 - sp * 0.6 || v.x > s.x1 + sp * 0.6) continue;
@@ -361,7 +369,7 @@ export class PageLayout {
         const loose = (top && i + 1 < st.length && v.y1 < st[i + 1].lines[0] && v.y1 > s.lines[4] + sp * 0.5) || (foot && i > 0 && v.y0 > st[i - 1].lines[4] && v.y0 < s.lines[0] - sp * 0.5);
         if (!(top && foot) && !(loose && !stemSet.has(`${v.x}|${v.y0}|${v.y1}`))) continue;
         if (stemSet.has(`${v.x}|${v.y0}|${v.y1}`) && !this.isBarAt(v, s)) continue;
-        found.push({ x: v.x, w: v.w, staff: i });
+        found.push({ x: v.x, w: v.w, staff: i, stem: stemSet.has(`${v.x}|${v.y0}|${v.y1}`) });
       }
     });
     found.sort((a, b) => a.x - b.x);
@@ -371,6 +379,8 @@ export class PageLayout {
       if (g && f.x - g[g.length - 1].x < sp * 1.3) g.push(f);
       else groups.push([f]);
     }
+    // The first note after a barline can have a stem exactly as tall as the staff. It is not part of the bar.
+    for (const g of groups) if (g.some((f) => !f.stem)) g.splice(0, g.length, ...g.filter((f) => !f.stem));
     const need = Math.max(1, Math.ceil(st.length * 0.6));
     const dots = p.syms.filter((d) => d.cls === 'dot');
     return groups
