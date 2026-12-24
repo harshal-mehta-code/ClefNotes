@@ -41,9 +41,11 @@ rest in the bar, with the right pitch, start and length.
 
 The picture figures are from works read for the first time, before anything was changed on their account.
 The PDF figures are from works kept apart from those the reader was built on, but re-measured after faults
-they showed were put right; at first sight they gave 98.2, 96.8, 96.2 and 92.1. Two things to keep in mind:
+they showed were put right; at first sight they gave 98.2, 96.8, 96.2 and 92.1. Three things to keep in mind:
 the scans and photographs are simulated from clean engravings (tilt, curl, shadow, blur, noise), not taken
-with a camera, and dense piano music does worse than the average while songs and hymns do better.
+with a camera; dense piano music does worse than the average while songs and
+hymns do better; and 12 of 63 PDFs were left out because the engraving program had changed the music on its way
+to the page, so that there was no right answer to compare with.
 
 ## How it reads
 
