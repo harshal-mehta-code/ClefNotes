@@ -253,36 +253,69 @@ const reader = (ink: Ink) => (x: number, y: number): number => {
 function wholeStems(ink: Ink, lines: VLine[], syms: Sym[]): VLine[] {
   const at = reader(ink);
   const heads = syms.filter((s) => (s.cls === 'black' || s.cls === 'half' || s.cls === 'xhead') && s.conf > 0.4);
-  const walk = (x: number, y: number, d: number, side: number) => {
+  const across = (x: number, y: number, side: number) => Math.max(side <= 0 ? at(x - 1, y) : 0, at(x, y), side >= 0 ? at(x + 1, y) : 0);
+  /** How black this line is itself: a faint one is followed on fainter ink. */
+  const least = (v: VLine) => {
+    const l: number[] = [];
+    for (let y = v.y0; y <= v.y1; y += 2) l.push(across(v.x, y, 0));
+    l.sort((p, q) => p - q);
+    return Math.max(0.16, Math.min(0.38, l[l.length >> 1] * 0.6));
+  };
+  const walk = (x: number, y: number, d: number, side: number, cut: number) => {
     // Past heads, look on the side away from them: where two only touch there is a notch, where a stem
-    // joins them there is none.
-    const dark = (v: number) => Math.max(side <= 0 ? at(x - 1, v) : 0, at(x, v), side >= 0 ? at(x + 1, v) : 0);
-    // One pale row is noise; two are the end.
-    for (let n = 0; n < SP * 6 && (dark(y + d) >= 0.38 || dark(y + 2 * d) >= 0.38); n++) y += d;
+    // joins them there is none. One pale row is noise; two are the end.
+    for (let n = 0; n < SP * 6 && (across(x, y + d, side) >= cut || across(x, y + 2 * d, side) >= cut); n++) y += d;
     return y;
   };
+  const beside = (h: Sym, v: VLine) => Math.min(Math.abs(h.x0 - v.x), Math.abs(h.x1 - v.x)) < SP * 0.45;
   const out: VLine[] = [];
-  for (const v of [...lines].sort((a, b) => a.y0 - b.y0)) {
-    const own = heads.filter((h) => Math.min(Math.abs(h.x0 - v.x), Math.abs(h.x1 - v.x)) < SP * 0.45 && h.ry > v.y0 - SP * 0.95 && h.ry < v.y1 + SP * 0.95);
+  const keep = (v: VLine) => {
+    const own = heads.filter((h) => beside(h, v) && h.ry > v.y0 - SP * 0.95 && h.ry < v.y1 + SP * 0.95);
     if (v.y1 - v.y0 > SP * 1.2 && own.length) {
+      const cut = least(v);
       const up = Math.min(...own.map((h) => h.ry)) - v.y0 > v.y1 - Math.max(...own.map((h) => h.ry));
       const side = own.every((h) => h.rx < v.x) ? 1 : own.every((h) => h.rx > v.x) ? -1 : 0;
-      const y0 = walk(v.x, v.y0, -1, up ? 0 : side);
-      const y1 = walk(v.x, v.y1, 1, up ? side : 0);
+      const y0 = walk(v.x, v.y0, -1, up ? 0 : side, cut);
+      const y1 = walk(v.x, v.y1, 1, up ? side : 0, cut);
       if (v.y0 - y0 > SP * 0.15) v.y0 = y0;
       if (y1 - v.y1 > SP * 0.15) v.y1 = y1;
+    } else if (!own.length && v.y1 - v.y0 > SP * 2.5) {
+      v.y0 = walk(v.x, v.y0, -1, 0, 0.38);
+      v.y1 = walk(v.x, v.y1, 1, 0, 0.38);
+    }
+    if (own.length) {
       const same = out.find((o) => Math.abs(o.x - v.x) < SP * 0.2 && o.y0 < v.y1 && o.y1 > v.y0);
       if (same) {
         same.y0 = Math.min(same.y0, v.y0);
         same.y1 = Math.max(same.y1, v.y1);
-        continue;
+        return;
       }
     }
-    if (!own.length && v.y1 - v.y0 > SP * 2.5) {
-      v.y0 = walk(v.x, v.y0, -1, 0);
-      v.y1 = walk(v.x, v.y1, 1, 0);
-    }
     out.push(v);
+  };
+  for (const v of [...lines].sort((a, b) => a.y0 - b.y0)) keep(v);
+
+  // A head with no stem at all: look for a faint one along either edge.
+  for (const h of heads) {
+    if (h.conf < 0.6 || out.some((v) => beside(h, v) && h.ry > v.y0 - SP && h.ry < v.y1 + SP)) continue;
+    let best: VLine | null = null;
+    for (const [edge, d] of [[h.x1, -1], [h.x0, 1]] as const)
+      for (let x = edge - SP * 0.25; x <= edge + SP * 0.25; x += 0.5) {
+        let y = h.ry + d * SP * 0.3;
+        let miss = 0;
+        let n = 0;
+        while (miss < 3 && n < SP * 8) {
+          const v = at(x, y);
+          const thin = v > 0.12 && v - Math.max(at(x - SP * 0.32, y), at(x + SP * 0.32, y)) > 0.06;
+          miss = thin || v > 0.45 ? 0 : miss + 1;
+          y += d;
+          n++;
+        }
+        y -= d * miss;
+        const len = Math.abs(y - h.ry);
+        if (len > SP * 2.4 && len < SP * 7.5 && len > (best ? best.y1 - best.y0 : 0)) best = { x, y0: Math.min(y, h.ry), y1: Math.max(y, h.ry), w: 1 };
+      }
+    if (best) out.push(best);
   }
   return out;
 }
@@ -345,6 +378,11 @@ function joinTips(ink: Ink, lines: VLine[], syms: Sym[], seen: Beam[]): Beam[] {
     // Something like a head at either end: the end of a beam can look like one. Ask about both.
     if (Math.min(...near.map((h) => h.ry)) < v.y0 + SP && Math.max(...near.map((h) => h.ry)) > v.y1 - SP && v.y1 - v.y0 > SP * 2) {
       tips.push({ x: v.x, y: v.y0, dir: 1, len: v.y1 - v.y0, small }, { x: v.x, y: v.y1, dir: -1, len: v.y1 - v.y0, small });
+      continue;
+    }
+    // An up-stem and a down-stem in one line, where two voices meet a step apart.
+    if (Math.min(up, down) > SP * 1.5) {
+      tips.push({ x: v.x, y: v.y0, dir: 1, len: up, small }, { x: v.x, y: v.y1, dir: -1, len: down, small });
       continue;
     }
     if (up > down) tips.push({ x: v.x, y: v.y0, dir: 1, len: up, small });

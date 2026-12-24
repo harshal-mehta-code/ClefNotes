@@ -150,6 +150,16 @@ export class PageLayout {
       const bot = Math.max(...near.map((h) => h.ry));
       const up = top - v.y0;
       const down = v.y1 - bot;
+      // Two voices a step apart: the up-stem of one runs into the down-stem of the other.
+      if (!p.exact && Math.min(up, down) > s.sp * 1.5) {
+        const left = near.filter((h) => h.rx < v.x);
+        const right = near.filter((h) => h.rx > v.x);
+        if (left.length && right.length) {
+          stems.push({ ...v, y1: Math.max(...left.map((h) => h.ry)), heads: left, tip: v.y0, dir: 1, group: -1, flags: 0, small });
+          stems.push({ ...v, y0: Math.min(...right.map((h) => h.ry)), heads: right, tip: v.y1, dir: -1, group: -1, flags: 0, small });
+          continue;
+        }
+      }
       // A barline brushes past notes; a stem starts at one.
       if (Math.min(up, down) > s.sp * 0.75) continue;
       let dir: 1 | -1 = up > down ? 1 : -1;
@@ -881,6 +891,8 @@ export function layoutPages(pages: PageSymbols[]): Facts {
 
 /** Read more pages on to the end of a score. `first` is the number the first of them will have. */
 export function addPages(f: Facts, pages: PageSymbols[], first: number) {
+  // Bars that were here before may have been put right by hand. They are evidence, not up for change.
+  const old = f.measures.length;
   pages.forEach((p, i) => {
     if (!p.staves.length) return;
     const l = new PageLayout(p, first + i, f.measures.length, f.systems.length);
@@ -890,27 +902,69 @@ export function addPages(f: Facts, pages: PageSymbols[], first: number) {
     f.ties.push(...l.ties);
   });
   lineUp(f.systems);
-  if (pages.some((p) => !p.exact)) agree(f);
+  if (pages.some((p) => !p.exact)) {
+    agree(f, old);
+    believeBars(f, old);
+  }
 }
-
 
 /**
  * A tenor clef's little 8 is easily lost in a photograph, but it is printed again at the start of every
  * line. If a good share of the lines show it, the rest have it too; if hardly any do, none has.
  */
-function agree(f: Facts) {
+function agree(f: Facts, old: number) {
   const first = f.systems.map((_, i) => f.measures.findIndex((m) => m.system === i));
   const lines = Math.max(0, ...f.systems.map((s) => s.staves.length));
   for (let l = 0; l < lines; l++) {
     const clefs = f.systems.flatMap((s, i) => {
       const k = s.lineOf.indexOf(l);
       const c = k >= 0 && first[i] >= 0 ? f.measures[first[i]].staves[k].clefs[0] : undefined;
-      return c?.clef.kind === 'G' ? [c] : [];
+      return c?.clef.kind === 'G' ? [{ c, mine: first[i] >= old }] : [];
     });
-    const low = clefs.filter((c) => c.clef.oct < 0).length;
+    const low = clefs.filter(({ c }) => c.clef.oct < 0).length;
     const oct = low >= Math.max(1, clefs.length * 0.35) ? -1 : 0;
-    for (const c of clefs) if (c.clef.oct <= 0) c.clef = { kind: 'G', base: 30 + oct * 7, oct };
+    for (const { c, mine } of clefs) if (mine && c.clef.oct <= 0) c.clef = { kind: 'G', base: 30 + oct * 7, oct };
   }
+}
+
+/**
+ * In a picture a figure of the time signature can be lost: 12/8 comes out as 2/8 and every bar after it
+ * is wrong. But the bars themselves say how long they are. Where most agree with each other and not
+ * with the signature, it is the signature that was misread.
+ */
+function believeBars(f: Facts, old: number) {
+  const starts = f.measures.flatMap((m, i) => (m.time || i === 0 ? [i] : []));
+  starts.forEach((from, k) => {
+    if (from < old) return;
+    const to = starts[k + 1] ?? f.measures.length;
+    const count = new Map<number, number>();
+    let n = 0;
+    for (const m of new Set(f.events.map((e) => e.m))) {
+      if (m < from || m >= to || (m === 0 && to > 2)) continue;
+      const evs = f.events.filter((e) => e.m === m && !e.grace);
+      for (const staff of new Set(evs.map((e) => e.staff))) {
+        const line = evs.filter((e) => e.staff === staff).sort((a, b) => a.x - b.x);
+        const sp = f.systems[f.measures[m].system].staves[staff]?.sp ?? 10;
+        // Only where one voice is plainly alone does adding up mean anything.
+        if (line.length < 2 || line.some((e, i) => (e.kind === 'rest' && e.bar) || (i > 0 && e.x - line[i - 1].x < sp * 1.1))) continue;
+        const len = line.reduce((a, e) => a + (4 / 2 ** e.base) * (2 - 0.5 ** e.dots) * (e.tuplet ? e.tuplet[1] / e.tuplet[0] : 1), 0);
+        const key = Math.round(len * 96) / 96;
+        count.set(key, (count.get(key) ?? 0) + 1);
+        n++;
+      }
+    }
+    if (n < 4) return;
+    const [len, votes] = [...count].reduce((a, b) => (b[1] > a[1] ? b : a));
+    const [a, d] = f.measures[from].time ?? [4, 4];
+    const said = (a * 4) / d;
+    if (Math.abs(len - said) < 1e-3 || votes < n * 0.5 || votes < (count.get(said) ?? 0) * 3) return;
+    for (const e of [d, 8, 4, 16]) {
+      const top = (len * e) / 4;
+      if (Math.abs(top - Math.round(top)) > 1e-3 || top < 2 || top > 15) continue;
+      f.measures[from] = { ...f.measures[from], time: [Math.round(top), e] };
+      return;
+    }
+  });
 }
 
 /** Match the staves of systems of different sizes to one list of lines. */
