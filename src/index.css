@@ -25,12 +25,13 @@
     --mint: 0 169 138;
     --gold: 210 144 12;
     --violet: 123 63 228;
+    --cyan: 0 134 178;
+    --rust: 199 78 26;
+    --moss: 96 130 24;
 
     --ok: 14 143 99;
     --warn: 201 122 8;
     --crit: 210 43 69;
-
-    --grain: 0.05;
     color-scheme: light;
   }
 
@@ -51,12 +52,13 @@
       --mint: 43 217 174;
       --gold: 255 194 77;
       --violet: 174 134 255;
+      --cyan: 66 200 240;
+      --rust: 255 140 92;
+      --moss: 176 212 84;
 
       --ok: 62 217 160;
       --warn: 255 180 61;
       --crit: 255 107 127;
-
-      --grain: 0.085;
       color-scheme: dark;
     }
   }
@@ -76,10 +78,12 @@
     --mint: 43 217 174;
     --gold: 255 194 77;
     --violet: 174 134 255;
+    --cyan: 66 200 240;
+    --rust: 255 140 92;
+    --moss: 176 212 84;
     --ok: 62 217 160;
     --warn: 255 180 61;
     --crit: 255 107 127;
-    --grain: 0.085;
     color-scheme: dark;
   }
 
@@ -127,19 +131,15 @@
 }
 
 @layer components {
-  /* --- the app's voice: monospace labels --- */
   .lbl {
-    @apply font-mono uppercase text-ink3;
-    font-size: 9.5px;
-    letter-spacing: 0.16em;
+    @apply font-mono text-ink2;
+    font-size: 11.5px;
   }
 
-  /* --- stamped buttons --- */
   .btn {
-    @apply font-mono uppercase bg-panel text-ink border-[1.5px] border-ink px-3 py-2
-           cursor-pointer rounded-sm shadow-stamp-sm transition-none select-none;
-    font-size: 10.5px;
-    letter-spacing: 0.1em;
+    @apply inline-flex items-center gap-2 font-display font-bold bg-panel text-ink border-[1.5px] border-ink px-4 py-2.5
+           cursor-pointer rounded-sm shadow-stamp-sm select-none;
+    font-size: 14.5px;
   }
   .btn:hover:not(:disabled) {
     @apply bg-ink text-paper;
@@ -148,98 +148,375 @@
     transform: translate(2px, 2px);
     box-shadow: none;
   }
-  .btn:disabled {
-    @apply opacity-40 cursor-not-allowed;
-  }
   .btn-primary {
-    @apply bg-riso-pink text-white border-ink;
-  }
-  .btn-primary:hover:not(:disabled) {
-    @apply bg-ink text-paper;
-  }
-  .btn-on {
-    @apply bg-riso-blue text-white;
+    background: #d6165f;
+    @apply text-white;
   }
   .btn-ghost {
     @apply border-rule2 shadow-none bg-transparent text-ink2;
   }
-  .btn-ghost:hover:not(:disabled) {
-    @apply bg-ink text-paper border-ink;
+
+  /* A square with a picture on it. Never smaller than a fingertip. */
+  .tool {
+    @apply relative inline-grid shrink-0 place-items-center rounded-sm text-ink2 cursor-pointer select-none;
+    width: 40px;
+    height: 40px;
+  }
+  .tool:hover:not(:disabled) {
+    @apply bg-panel2 text-ink;
+  }
+  .tool:disabled {
+    @apply cursor-default opacity-30;
+  }
+  .tool-on,
+  .tool-on:hover:not(:disabled) {
+    @apply bg-ink text-paper;
+  }
+  @media (max-width: 480px) {
+    .fix .tool {
+      width: 36px;
+    }
+  }
+  .play {
+    @apply grid shrink-0 place-items-center rounded-full text-white cursor-pointer border-[1.5px] border-ink shadow-stamp-sm;
+    background: #d6165f;
+    width: 52px;
+    height: 52px;
+  }
+  .play:active {
+    transform: translate(2px, 2px);
+    box-shadow: none;
+  }
+  .tempo {
+    @apply inline-flex h-10 cursor-pointer items-center justify-center gap-0.5 rounded-sm font-mono text-ink hover:bg-panel2;
+    font-size: 15px;
+    width: 66px;
   }
 
-  /* --- flat chips for modes and toggles --- */
   .chip {
-    @apply font-mono uppercase border border-rule2 text-ink2 px-2 py-1 rounded-full
-           cursor-pointer select-none whitespace-nowrap;
-    font-size: 9.5px;
-    letter-spacing: 0.1em;
+    @apply inline-flex items-center justify-center whitespace-nowrap rounded-full border border-rule2 px-3 text-ink2 cursor-pointer select-none;
+    font-size: 13.5px;
+    min-height: 32px;
   }
   .chip:hover {
     @apply border-ink text-ink;
   }
-  .chip-on {
+  .chip-on,
+  .chip-on:hover {
     @apply bg-ink text-paper border-ink;
   }
-  .chip:disabled {
-    @apply opacity-40 cursor-not-allowed;
+
+  .part {
+    @apply inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border-[1.5px] border-rule2 px-3 font-display text-ink2 cursor-pointer select-none;
+    font-size: 14px;
+    font-weight: 600;
+    min-height: 34px;
   }
-  .chip:disabled:hover {
-    @apply border-rule2 text-ink2;
+  .part i {
+    @apply h-2.5 w-2.5 rounded-full;
+    background: var(--ink-of);
+  }
+  .part:hover {
+    @apply border-ink text-ink;
+  }
+  .part-on,
+  .part-on:hover {
+    @apply bg-ink text-paper border-ink;
   }
 
-  /* Clef pickers live in the page's gutter. The visible part is just the code —
-     "G8" — with a transparent <select> over it: a native select would show
-     whatever the option text is, and at this size there is only room for two
-     characters. Opening it still lists the full names. */
-  .clef-pick {
-    @apply font-mono bg-panel text-ink2 border border-rule2 rounded-sm cursor-pointer
-           grid place-items-center select-none;
-    font-size: 9px;
-    width: 22px;
-    height: 15px;
-    opacity: 0.5;
+  .seg {
+    @apply inline-flex rounded-sm border border-rule2 bg-panel2 p-0.5;
   }
-  .clef-pick:hover,
-  .clef-pick:focus-within {
-    opacity: 1;
-    @apply text-ink border-ink;
+  .seg button {
+    @apply cursor-pointer whitespace-nowrap rounded-sm px-2.5 text-ink2;
+    font-size: 13.5px;
+    min-height: 30px;
   }
-  .clef-pick:focus-within {
-    outline: 2px solid rgb(var(--pink));
-    outline-offset: 2px;
-  }
-  .clef-pick select {
-    @apply absolute inset-0 h-full w-full cursor-pointer opacity-0;
-  }
-
-  .panel {
-    @apply bg-panel border border-rule2;
+  .seg .seg-on {
+    @apply bg-ink text-paper;
   }
 
   .field {
-    @apply font-mono bg-panel2 text-ink border-[1.5px] border-rule2 px-2 py-1.5 rounded-sm cursor-pointer;
-    font-size: 11px;
+    @apply rounded-sm border border-rule2 bg-panel2 px-2 text-ink cursor-pointer font-body;
+    font-size: 13.5px;
+    height: 34px;
+  }
+  .name {
+    @apply w-full min-w-0 rounded-sm border border-transparent bg-transparent px-1.5 font-display font-semibold text-ink hover:border-rule2;
+    font-size: 14.5px;
+    height: 32px;
+  }
+  .title {
+    @apply min-w-0 flex-1 truncate rounded-sm border border-transparent bg-transparent px-2 font-display font-bold tracking-tight text-ink hover:border-rule2;
+    font-size: 17px;
+    height: 38px;
+  }
+  .doubt {
+    @apply inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full px-3 font-display font-semibold;
+    font-size: 13px;
+    min-height: 32px;
+    color: rgb(var(--ink));
+    background: rgb(var(--warn) / 0.22);
+    border: 1.5px solid rgb(var(--warn));
+  }
+  .doubt span {
+    white-space: pre;
+  }
+  .link {
+    @apply cursor-pointer font-semibold text-ink underline decoration-riso-pink decoration-2 underline-offset-4;
   }
 
-  /* --- newsprint grain, the riso tell --- */
-  .grain::after {
-    content: '';
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: 300;
-    opacity: var(--grain);
-    mix-blend-mode: var(--blend, multiply);
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/></filter><rect width='140' height='140' filter='url(%23n)'/></svg>");
+  .pop {
+    @apply absolute z-40 border-[1.5px] border-ink bg-panel shadow-stamp;
   }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme='light']) .grain::after {
-      mix-blend-mode: screen;
-    }
+  .item {
+    @apply flex w-full cursor-pointer items-center rounded-sm px-2 text-left hover:bg-panel2;
+    font-size: 15px;
+    min-height: 38px;
   }
-  :root[data-theme='dark'] .grain::after {
-    mix-blend-mode: screen;
+  .item:focus-within {
+    outline: 2px solid rgb(var(--pink));
   }
+
+  .drop {
+    @apply border-2 border-dashed border-rule2 bg-panel px-5 py-9 text-center;
+  }
+  .card {
+    @apply relative border-[1.5px] border-ink bg-panel shadow-stamp-sm;
+  }
+  .card:hover {
+    @apply shadow-stamp;
+  }
+
+  .fix {
+    @apply border-t-[1.5px] border-ink bg-panel px-3 py-2 sm:px-4;
+  }
+  .dock {
+    @apply relative border-t-[1.5px] border-ink bg-panel;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .noscroll {
+    scrollbar-width: none;
+  }
+  .noscroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .veil {
+    @apply fixed inset-0 z-50 grid place-items-center;
+    background: rgb(var(--paper) / 0.7);
+  }
+  .toasts {
+    @apply pointer-events-none fixed inset-x-0 z-50 flex flex-col items-center gap-2 px-4;
+    bottom: calc(92px + env(safe-area-inset-bottom));
+  }
+  .toast {
+    @apply pointer-events-auto flex max-w-[560px] items-center gap-4 border-[1.5px] border-ink bg-panel px-4 py-3 leading-snug shadow-stamp-sm;
+    font-size: 14.5px;
+  }
+  .readout {
+    @apply pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border-[1.5px] border-ink bg-panel px-4 py-1.5;
+    font-size: 14.5px;
+    bottom: calc(92px + env(safe-area-inset-bottom));
+  }
+  .readout i {
+    @apply h-2.5 w-2.5 rounded-full;
+  }
+  .readout b {
+    @apply font-display text-[16px];
+  }
+  .readout span {
+    @apply text-ink2;
+  }
+}
+
+/* --- the pages ---------------------------------------------------------------------------------- */
+
+.pages {
+  margin: 0 auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sheet {
+  position: relative;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(var(--rule-2));
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.sheet img,
+.sheet svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.sheet svg {
+  overflow: visible;
+}
+/* Ink on paper: a colour laid over print, not in place of it. */
+.heads > g {
+  mix-blend-mode: screen;
+}
+.heads ellipse,
+.heads circle {
+  fill: currentColor;
+}
+.heads.named > g {
+  mix-blend-mode: normal;
+}
+.heads text {
+  fill: #fff;
+  font: 700 1.24px 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  text-anchor: middle;
+}
+.heads.away {
+  opacity: 0.16;
+}
+.heads .lit {
+  mix-blend-mode: normal;
+}
+.heads .lit ellipse {
+  stroke: currentColor;
+  stroke-width: 0.62px;
+}
+.heads .lit circle {
+  stroke: currentColor;
+  stroke-width: 0.5px;
+}
+.heads .struck ellipse,
+.heads .struck circle {
+  animation: struck 0.45s ease-out;
+}
+@keyframes struck {
+  from {
+    stroke: currentColor;
+    stroke-width: 1.4px;
+  }
+  to {
+    stroke: currentColor;
+    stroke-width: 0;
+  }
+}
+.loop-fill {
+  fill: rgb(43 54 232 / 0.1);
+}
+.doubt-fill {
+  fill: rgb(230 140 10 / 0.2);
+}
+.loop-end {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.loop-end line {
+  stroke: #2b36e8;
+}
+.loop-end circle {
+  fill: #2b36e8;
+}
+.chosen {
+  fill: none;
+  stroke: #d6165f;
+}
+.ghost {
+  fill: rgb(214 22 95 / 0.35);
+  stroke: #d6165f;
+}
+.playhead {
+  position: absolute;
+  left: -1px;
+  top: 0;
+  width: 2px;
+  background: #f06a9c;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* In the dark the page itself goes dark, and keeps its colours. */
+:root[data-theme='dark'] .sheet,
+:root[data-theme='dark'] .page-thumb {
+  filter: invert(0.91) hue-rotate(180deg);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .sheet,
+  :root:not([data-theme='light']) .page-thumb {
+    filter: invert(0.91) hue-rotate(180deg);
+  }
+}
+
+/* --- sliders ------------------------------------------------------------------------------------- */
+
+input[type='range'] {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  height: 24px;
+  cursor: pointer;
+}
+input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: rgb(var(--rule-2));
+}
+input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: rgb(var(--rule-2));
+}
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: rgb(var(--ink));
+}
+input[type='range']::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(var(--ink));
+}
+input[type='range'].scrub {
+  position: absolute;
+  top: -12px;
+  left: 0;
+  width: 100%;
+  margin: 0;
+  z-index: 5;
+}
+input[type='range'].scrub::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, #d6165f var(--at, 0%), transparent var(--at, 0%));
+  border-radius: 0;
+}
+input[type='range'].scrub::-moz-range-track {
+  background: transparent;
+}
+input[type='range'].scrub::-moz-range-progress {
+  height: 4px;
+  background: #d6165f;
+}
+input[type='range'].scrub::-webkit-slider-thumb {
+  background: #d6165f;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+}
+input[type='range'].scrub::-moz-range-thumb {
+  background: #d6165f;
+  width: 14px;
+  height: 14px;
+}
+input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: #d6165f;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,21 +1,23 @@
 /*
  * ClefNotes service worker.
  *
- * The point is a musician on a stage with no signal: once a score has been
- * opened, the app and everything it needs are on the device. Scores themselves
- * live in IndexedDB, so they were never fetched over the network anyway.
+ * The point is a singer in a church hall with no signal. The first visit brings down everything the
+ * app is made of, the reader included, so a new score can be opened with no connection at all.
  */
 
-// Bumping this name is how a stale build gets swept: activate deletes every
-// cache that is not the current one.
-const CACHE = 'clefnotes-v2';
+// Both filled in by the build.
+const VERSION = 'dev';
+const FILES = [];
+// Some servers mark every file as varying with who asks, which would hide a module from its importer.
+const LOOSE = { ignoreVary: true };
+const CACHE = `clefnotes-${VERSION}`;
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE).then((cache) =>
-      // Best effort: a failed precache must not block installation.
-      cache.addAll(['./', './index.html', './manifest.webmanifest', './icon.svg']).catch(() => undefined),
+      // One file that will not come down must not stop the rest.
+      Promise.all(['./', ...FILES].map((f) => cache.add(f).catch(() => undefined))),
     ),
   );
 });
@@ -31,34 +33,33 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
+  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
 
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-
-  // Navigations: network first so a deploy is picked up, cache as the fallback.
+  // The page itself: from the network, so a new version is noticed, or from here when there is none.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((c) => c.put(request, copy));
+          if (response.ok) {
+            const copy = response.clone();
+            event.waitUntil(caches.open(CACHE).then((c) => c.put('./', copy)));
+          }
           return response;
         })
-        .catch(() => caches.match('./index.html').then((r) => r ?? Response.error())),
+        .catch(() => caches.match('./', LOOSE).then((r) => r ?? Response.error())),
     );
     return;
   }
 
-  // Build assets are content-hashed, so cache first is safe and fast.
+  // Everything else is named after its contents, so what is here is right.
   event.respondWith(
-    caches.match(request).then(
+    caches.match(request, LOOSE).then(
       (hit) =>
         hit ??
         fetch(request).then((response) => {
           if (response.ok && response.type === 'basic') {
             const copy = response.clone();
-            caches.open(CACHE).then((c) => c.put(request, copy));
+            event.waitUntil(caches.open(CACHE).then((c) => c.put(request, copy)));
           }
           return response;
         }),

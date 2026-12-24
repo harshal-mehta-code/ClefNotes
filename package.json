@@ -9,10 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
-    "smoke": "node scripts/smoke.mjs",
-    "detect": "node scripts/detect.mjs",
-    "mobile": "node scripts/mobile.mjs",
-    "photo": "node scripts/photo.mjs"
+    "test:app": "node scripts/e2e.mjs"
   },
   "dependencies": {
     "dexie": "^4.0.10",

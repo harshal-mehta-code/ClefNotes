@@ -27,6 +27,8 @@ export interface Flat {
   staves: StaffLines[];
   /** Where a point of the flat page lies in the picture it came from. */
   source: (x: number, y: number, out: Float64Array) => void;
+  /** The ink of the original picture, for drawing the page again at another size. */
+  original: Ink;
 }
 
 /** Pixels to a staff space in the flattened page: what the network was trained at. */
@@ -672,6 +674,7 @@ export function flatten(g: Grey): Flat | null {
     ink: { d, w, h },
     staves: staves.map((_, i) => ({ lines: [-2, -1, 0, 1, 2].map((q) => at[i] + q * SP), sp: SP, x0: (edge[i][0] - xa) / k, x1: (edge[i][1] - xa) / k })),
     source,
+    original: full,
   };
 }
 
@@ -878,4 +881,50 @@ function uprights(a: Ink, staves: Stave[], sp: number): (x: number) => number {
     w = pts.map((p) => p.w / (1 + (Math.abs(p.t - A - C * p.x) / 0.02) ** 2));
   }
   return (x) => A + C * x;
+}
+
+/** The flattened page as something to look at: black on white, `zoom` times the reader's size. */
+export function develop(flat: Flat, zoom: number): Grey {
+  const w = Math.round(flat.ink.w * zoom);
+  const h = Math.round(flat.ink.h * zoom);
+  const src = flat.original;
+  const M = 8;
+  const mw = Math.ceil(w / M) + 2;
+  const mh = Math.ceil(h / M) + 2;
+  const mesh = new Float32Array(mw * mh * 2);
+  const o = new Float64Array(2);
+  for (let j = 0; j < mh; j++)
+    for (let i = 0; i < mw; i++) {
+      flat.source((i * M) / zoom, (j * M) / zoom, o);
+      mesh[(j * mw + i) * 2] = o[0] - 0.5;
+      mesh[(j * mw + i) * 2 + 1] = o[1] - 0.5;
+    }
+  // Print as dark as the page's own darkest, paper as white as its own lightest.
+  const seen: number[] = [];
+  for (let i = 0; i < flat.ink.d.length; i += 61) if (flat.ink.d[i] > 0.15) seen.push(flat.ink.d[i]);
+  seen.sort((a, b) => a - b);
+  const black = Math.max(0.25, seen[(seen.length * 0.8) | 0] ?? 0.6);
+  const d = new Uint8Array(w * h).fill(255);
+  for (let y = 0; y < h; y++) {
+    const j = (y / M) | 0;
+    const ty = y / M - j;
+    for (let x = 0; x < w; x++) {
+      const i = (x / M) | 0;
+      const tx = x / M - i;
+      const a = (j * mw + i) * 2;
+      const b = a + mw * 2;
+      const u = (mesh[a] * (1 - tx) + mesh[a + 2] * tx) * (1 - ty) + (mesh[b] * (1 - tx) + mesh[b + 2] * tx) * ty;
+      const v = (mesh[a + 1] * (1 - tx) + mesh[a + 3] * tx) * (1 - ty) + (mesh[b + 1] * (1 - tx) + mesh[b + 3] * tx) * ty;
+      const ui = Math.floor(u);
+      const vi = Math.floor(v);
+      if (ui < 0 || vi < 0 || ui >= src.w - 1 || vi >= src.h - 1) continue;
+      const q = vi * src.w + ui;
+      const fu = u - ui;
+      const fv = v - vi;
+      const k = (src.d[q] * (1 - fu) + src.d[q + 1] * fu) * (1 - fv) + (src.d[q + src.w] * (1 - fu) + src.d[q + src.w + 1] * fu) * fv;
+      const t = Math.max(0, Math.min(1, (k / black - 0.12) / 0.78));
+      d[y * w + x] = 255 - 235 * t;
+    }
+  }
+  return { d, w, h };
 }

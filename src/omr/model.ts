@@ -89,6 +89,8 @@ export interface SystemBox {
   staves: StaffBox[];
   /** Text printed to the left of each staff. */
   labels: string[];
+  /** Text printed between each staff and the next: the name of an instrument written on two. */
+  between: string[];
   /** Which printed line of the score each staff continues, when systems differ in size. */
   lineOf: number[];
 }

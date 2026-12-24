@@ -258,7 +258,7 @@ export class PageLayout {
     const x0 = Math.min(...st.map((s) => s.x0));
     const x1 = Math.max(...st.map((s) => s.x1));
     const sysNo = this.firstSystem + index;
-    this.systems.push({ page, x0, x1, staves: st.map((s) => ({ ...s })), labels: st.map((s) => this.label(s)), lineOf: [] });
+    this.systems.push({ page, x0, x1, staves: st.map((s) => ({ ...s })), labels: st.map((s) => this.label(s)), between: st.slice(1).map((s, i) => this.labelBetween(st[i], s)), lineOf: [] });
 
     const bars = this.findBars(st, stems, sp);
     const cut: Array<{ x: number; right: number; strong: boolean; endRep: boolean; startRep: boolean }> = [];
@@ -309,13 +309,21 @@ export class PageLayout {
   }
 
   private label(s: StaffLines): string {
-    const mid = s.lines[2];
     return this.p.words
       .filter((w) => w.x1 < s.x0 && (w.y0 + w.y1) / 2 > s.lines[0] - s.sp * 1.5 && (w.y0 + w.y1) / 2 < s.lines[4] + s.sp * 1.5)
       .sort((a, b) => (Math.abs(a.y0 - b.y0) > s.sp * 0.8 ? a.y0 - b.y0 : a.x0 - b.x0))
       .map((w) => w.text)
       .join(' ')
-      .trim() || (mid ? '' : '');
+      .trim();
+  }
+
+  private labelBetween(a: StaffLines, b: StaffLines): string {
+    return this.p.words
+      .filter((w) => w.x1 < Math.min(a.x0, b.x0) && (w.y0 + w.y1) / 2 >= a.lines[4] + a.sp * 1.5 && (w.y0 + w.y1) / 2 <= b.lines[0] - b.sp * 1.5)
+      .sort((p, q) => p.x0 - q.x0)
+      .map((w) => w.text)
+      .join(' ')
+      .trim();
   }
 
   private anyMusic(group: number[], owner: Map<Sym, number>, a: number, b: number): boolean {
@@ -839,18 +847,23 @@ export const normalOf = (n: number): number => (n === 2 ? 3 : n === 4 ? 3 : n < 
 /** Read every page's layout into one set of facts. */
 export function layoutPages(pages: PageSymbols[]): Facts {
   const f: Facts = { systems: [], measures: [], events: [], ties: [], tempo: null, title: null };
+  addPages(f, pages, 0);
+  f.tempo = findTempo(pages);
+  f.title = findTitle(pages);
+  return f;
+}
+
+/** Read more pages on to the end of a score. `first` is the number the first of them will have. */
+export function addPages(f: Facts, pages: PageSymbols[], first: number) {
   pages.forEach((p, i) => {
     if (!p.staves.length) return;
-    const l = new PageLayout(p, i, f.measures.length, f.systems.length);
+    const l = new PageLayout(p, first + i, f.measures.length, f.systems.length);
     f.systems.push(...l.systems);
     f.measures.push(...l.measures);
     f.events.push(...l.events);
     f.ties.push(...l.ties);
   });
   lineUp(f.systems);
-  f.tempo = findTempo(pages);
-  f.title = findTitle(pages);
-  return f;
 }
 
 /** Match the staves of systems of different sizes to one list of lines. */
@@ -895,12 +908,14 @@ function findTempo(pages: PageSymbols[]): number | null {
 function findTitle(pages: PageSymbols[]): string | null {
   const p = pages[0];
   if (!p?.staves.length) return null;
-  const head = p.words.filter((w) => w.y1 < p.staves[0].lines[0] - p.staves[0].sp && w.text.length > 1);
+  const head = p.words.filter((w) => w.y1 < p.staves[0].lines[0] - p.staves[0].sp && w.text.trim());
   if (!head.length) return null;
   const big = Math.max(...head.map((w) => w.size));
   if (big < p.staves[0].sp * 1.6) return null;
   const line = head.filter((w) => w.size > big * 0.94);
   const y = Math.min(...line.map((w) => w.y1));
   const t = line.filter((w) => w.y1 - y < big * 0.5).sort((a, b) => a.x0 - b.x0).map((w) => w.text).join(' ').trim();
-  return /[a-z]{2}/i.test(t) && t.length < 90 ? t : null;
+  // Some programs print the file's name where a title should be.
+  const clean = t.replace(/\.(xml|mxl|musicxml|mscz|mid)$/i, '').replace(/_+/g, ' ');
+  return /[a-z]{2}/i.test(clean) && clean.length < 90 ? clean : null;
 }
