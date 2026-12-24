@@ -1,0 +1,345 @@
+/**
+ * Reads the marks off a photograph or a scan: lay it flat, ask the network what is where, and turn
+ * its answer into the same named marks the PDF reader produces, so that everything after this is shared.
+ */
+import { flatten, SP, type Flat, type Grey, type Ink } from './flatten';
+import { median } from './geom';
+import { look, type Maps } from './net';
+import { MAPS } from './netdata';
+import type { Beam, Curve, HLine, PageSymbols, StaffLines, Sym, VLine } from './symbols';
+
+/** Pixels to a cell of the network's answer. */
+const CELL = 2;
+/** Cells to a staff space. */
+const U = SP / CELL;
+
+const PROB = Float32Array.from({ length: 256 }, (_, v) => 1 / (1 + Math.exp(8 - (v + 0.5) / 16)));
+
+/** Width, height, and where the naming point lies from the middle, in staff spaces. */
+const SIZE: Record<string, [number, number, number, number]> = {
+  black: [1.3, 1.09, 0, 0], half: [1.37, 1.09, 0, 0], whole: [1.97, 1.09, 0, 0], small: [0.92, 0.78, 0, 0], xhead: [1.18, 1, 0, 0],
+  clefG: [2.57, 7.1, -1.29, 1.09], clefF: [2.68, 3.1, -1.29, -0.5], clefC: [2.72, 4, -1.36, 0],
+  block: [1.2, 0.5, -0.6, -0.25], rest4: [1.07, 2.87, 0, 0], rest8: [1.01, 1.86, 0, 0], rest16: [1.3, 2.86, 0, 0], rest32: [1.52, 3.86, 0, 0],
+  flag8u: [0.96, 3.01, -0.48, -1.47], flag8d: [1.14, 2.8, -0.53, 1.4], flag16u: [0.96, 3.51, -0.41, -1.75], flag16d: [1.14, 3.01, -0.53, 1.51],
+  flag32u: [0.89, 3.88, -0.41, -1.94], flag32d: [1.13, 3.8, -0.53, 1.9],
+  sharp: [0.99, 3, 0, 0], flat: [0.89, 2.58, -0.1, 0.6], natural: [0.65, 3.02, 0, 0], dsharp: [1, 1, 0, 0], dflat: [1.6, 2.58, 0, 0.6],
+  dot: [0.45, 0.45, 0, 0], timeC: [1.73, 2.1, 0, 0], timeCut: [1.73, 2.9, 0, 0], fermata: [2.65, 1.52, 0, 0],
+};
+const sizeOf = (c: string) => SIZE[c] ?? (c[0] === 'd' ? [1.4, 2, 0, 0] : [1.02, 1.31, 0, 0]);
+
+/** Marks that cannot stand in the same place: of any that claim to, the surest is kept. */
+const RIVALS: Array<{ of: string[]; reach: number }> = [
+  { of: ['black', 'half', 'whole', 'small', 'xhead'], reach: 0.42 },
+  { of: ['sharp', 'flat', 'natural', 'dsharp', 'dflat'], reach: 0.6 },
+  { of: ['rest4', 'rest8', 'rest16', 'rest32', 'block'], reach: 0.9 },
+  { of: ['flag8u', 'flag8d', 'flag16u', 'flag16d', 'flag32u', 'flag32d'], reach: 0.95 },
+  { of: ['clefG', 'clefF', 'clefC'], reach: 2 },
+  { of: [...'0123456789'].map((n) => `d${n}`).concat('timeC', 'timeCut'), reach: 0.9 },
+  { of: [...'23456789'].map((n) => `t${n}`), reach: 0.7 },
+];
+
+/** Stretch contrast the way the network was taught to expect: the darkest ink nearby is 1. */
+export function stretch(ink: Ink): Ink {
+  const { d, w, h } = ink;
+  const T = 104;
+  const nx = Math.max(1, Math.round(w / T));
+  const ny = Math.max(1, Math.round(h / T));
+  const gain = new Float32Array(nx * ny);
+  const hist = new Uint32Array(256);
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) {
+      const cx = ((i + 0.5) * w) / nx;
+      const cy = ((j + 0.5) * h) / ny;
+      hist.fill(0);
+      let n = 0;
+      for (let y = Math.max(0, (cy - T) | 0); y < Math.min(h, cy + T); y += 2)
+        for (let x = Math.max(0, (cx - T) | 0); x < Math.min(w, cx + T); x += 2) {
+          hist[Math.min(255, (d[y * w + x] * 200) | 0)]++;
+          n++;
+        }
+      let k = 255;
+      for (let s = 0; k > 0 && (s += hist[k]) < n * 0.025; k--);
+      gain[j * nx + i] = 1 / Math.max(0.25, k / 200);
+    }
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const fy = Math.max(0, Math.min(ny - 1, ((y + 0.5) * ny) / h - 0.5));
+    const j = fy | 0;
+    const j1 = Math.min(ny - 1, j + 1);
+    for (let x = 0; x < w; x++) {
+      const v = d[y * w + x];
+      if (!v) continue;
+      const fx = Math.max(0, Math.min(nx - 1, ((x + 0.5) * nx) / w - 0.5));
+      const i = fx | 0;
+      const i1 = Math.min(nx - 1, i + 1);
+      const g = (gain[j * nx + i] * (1 - fx + i) + gain[j * nx + i1] * (fx - i)) * (1 - fy + j) + (gain[j1 * nx + i] * (1 - fx + i) + gain[j1 * nx + i1] * (fx - i)) * (fy - j);
+      out[y * w + x] = Math.min(1.2, v * g);
+    }
+  }
+  return { d: out, w, h };
+}
+
+function points(m: Maps): Sym[] {
+  const { w, h, data } = m;
+  const found: Array<Sym & { map: string }> = [];
+  const floor = 256 * 0.5 - 16 * 0.75;
+  MAPS.forEach((name, k) => {
+    if (name === 'stroke' || name === 'beam' || name === 'arc') return;
+    const o = k * w * h;
+    for (let y = 1; y < h - 1; y++)
+      for (let x = 1; x < w - 1; x++) {
+        const i = o + y * w + x;
+        const v = data[i];
+        if (v < floor) continue;
+        let top = true;
+        for (let b = -2; b <= 2 && top; b++)
+          for (let a = -2; a <= 2; a++) {
+            const X = x + a;
+            const Y = y + b;
+            if ((!a && !b) || X < 0 || Y < 0 || X >= w || Y >= h) continue;
+            const q = data[o + Y * w + X];
+            if (q > v || (q === v && (b < 0 || (b === 0 && a < 0)))) {
+              top = false;
+              break;
+            }
+          }
+        if (!top) continue;
+        // The peak is a bell curve, so its logarithm is a parabola and three samples place the top.
+        const l = (j: number) => Math.log(PROB[data[j]]);
+        const off = (a: number, b: number, c: number) => (a + c - 2 * b < -1e-6 ? Math.max(-0.5, Math.min(0.5, (a - c) / (2 * (a - 2 * b + c)))) : 0);
+        const cx = (x + off(l(i - 1), l(i), l(i + 1))) * CELL;
+        const cy = (y + off(l(i - w), l(i), l(i + w))) * CELL;
+        const [sw, sh, rx, ry] = sizeOf(name);
+        const cls = name === 'small' ? 'black' : name === 'block' ? 'restBar' : name;
+        found.push({
+          map: name, cls, x0: cx - (sw * SP) / 2, x1: cx + (sw * SP) / 2, y0: cy - (sh * SP) / 2, y1: cy + (sh * SP) / 2,
+          rx: cx + rx * SP, ry: cy + ry * SP, scale: name === 'small' ? 0.7 : 1, conf: PROB[v],
+        });
+      }
+  });
+  const drop = new Set<Sym>();
+  for (const { of, reach } of RIVALS) {
+    const set = found.filter((f) => of.includes(f.map)).sort((a, b) => b.conf - a.conf);
+    const kept: typeof set = [];
+    for (const f of set) {
+      const cx = (f.x0 + f.x1) / 2;
+      const cy = (f.y0 + f.y1) / 2;
+      if (kept.some((k) => Math.hypot((k.x0 + k.x1) / 2 - cx, (k.y0 + k.y1) / 2 - cy) < reach * SP)) drop.add(f);
+      else kept.push(f);
+    }
+  }
+  return found.filter((f) => !drop.has(f));
+}
+
+/** Follow the crests of a map from row to row (or column to column) into strokes. */
+function crests(m: Maps, name: string, along: 'x' | 'y', cut: number, gap: number, bend: number): Array<Array<[number, number]>> {
+  const { w, h, data } = m;
+  const o = MAPS.indexOf(name) * w * h;
+  const [n, across] = along === 'y' ? [h, w] : [w, h];
+  const at = along === 'y' ? (t: number, c: number) => data[o + t * w + c] : (t: number, c: number) => data[o + c * w + t];
+  const done: Array<Array<[number, number]>> = [];
+  let live: Array<Array<[number, number]>> = [];
+  for (let t = 0; t < n; t++) {
+    const tops: number[] = [];
+    for (let c = 0; c < across; c++) {
+      const v = at(t, c);
+      if (v < cut) continue;
+      const a = c ? at(t, c - 1) : 0;
+      const b = c < across - 1 ? at(t, c + 1) : 0;
+      if (v < a || v <= b) continue;
+      const pa = PROB[a];
+      const pb = PROB[b];
+      const pv = PROB[v];
+      tops.push(c + (pb - pa) / (pa + pb + pv));
+    }
+    const free = new Set(tops);
+    const next: typeof live = [];
+    // The longest get first choice of what continues them.
+    live.sort((a, b) => b.length - a.length);
+    for (const s of live) {
+      const [lt, lc] = s[s.length - 1];
+      const back = s[Math.max(0, s.length - 7)];
+      const slope = lt - back[0] > 2 ? (lc - back[1]) / (lt - back[0]) : 0;
+      let best = NaN;
+      let bd = bend + 0.15 * (t - lt);
+      for (const c of free) {
+        const d = Math.abs(c - (lc + slope * (t - lt)));
+        if (d < bd) {
+          bd = d;
+          best = c;
+        }
+      }
+      if (!Number.isNaN(best)) {
+        free.delete(best);
+        s.push([t, best]);
+        next.push(s);
+      } else if (t - lt <= gap) next.push(s);
+      else done.push(s);
+    }
+    for (const c of free) next.push([[t, c]]);
+    live = next;
+  }
+  return done.concat(live);
+}
+
+function strokes(m: Maps, ink: Ink): VLine[] {
+  const out: VLine[] = [];
+  for (const s of crests(m, 'stroke', 'y', 128, 2, 0.9)) {
+    const y0 = (s[0][0] - 0.5) * CELL;
+    const y1 = (s[s.length - 1][0] + 0.5) * CELL;
+    if (y1 - y0 < SP * 0.8) continue;
+    const x = median(s.map((q) => q[1])) * CELL;
+    // How much ink there is across it, row by row, gives the width.
+    const ws: number[] = [];
+    for (const [t, c] of s) {
+      const y = t * CELL;
+      if (y >= ink.h) continue;
+      const cx = Math.round(c * CELL);
+      let sum = 0;
+      let top = 0.3;
+      for (let u = Math.max(0, cx - 4); u <= Math.min(ink.w - 1, cx + 4); u++) {
+        const v = ink.d[y * ink.w + u];
+        sum += v;
+        if (v > top) top = v;
+      }
+      ws.push(sum / top);
+    }
+    out.push({ x, y0, y1, w: median(ws) });
+  }
+  return out;
+}
+
+function beams(m: Maps): Beam[] {
+  const out: Beam[] = [];
+  for (const s of crests(m, 'beam', 'x', 128, 3, 0.9)) {
+    if (s.length < U * 0.7) continue;
+    // A straight line through the crest.
+    const n = s.length;
+    const mt = s.reduce((a, q) => a + q[0], 0) / n;
+    const mc = s.reduce((a, q) => a + q[1], 0) / n;
+    const k = s.reduce((a, q) => a + (q[0] - mt) * (q[1] - mc), 0) / Math.max(1e-6, s.reduce((a, q) => a + (q[0] - mt) ** 2, 0));
+    const t0 = s[0][0] - 0.5;
+    const t1 = s[n - 1][0] + 0.5;
+    if (Math.abs(k) > 0.9) continue;
+    out.push({ x0: t0 * CELL, x1: t1 * CELL, y0: (mc + k * (t0 - mt)) * CELL, y1: (mc + k * (t1 - mt)) * CELL, t: SP * 0.5 });
+  }
+  return out;
+}
+
+function arcs(m: Maps): Curve[] {
+  const parts = crests(m, 'arc', 'x', 112, 3, 1.2).filter((s) => s.length >= 3);
+  parts.sort((a, b) => a[0][0] - b[0][0]);
+  const fit = (s: Array<[number, number]>) => {
+    // y = a + bt + ct², by least squares about the middle.
+    const n = s.length;
+    const m0 = s.reduce((a, q) => a + q[0], 0) / n;
+    let s2 = 0, s3 = 0, s4 = 0, y0 = 0, y1 = 0, y2 = 0;
+    for (const [t, y] of s) {
+      const u = t - m0;
+      s2 += u * u; s3 += u ** 3; s4 += u ** 4; y0 += y; y1 += u * y; y2 += u * u * y;
+    }
+    // Normal equations with Σu = 0.
+    const D = n * (s2 * s4 - s3 * s3) - s2 * s2 * s2;
+    if (Math.abs(D) < 1e-6) return { at: () => y0 / n, err: 0 };
+    const c = (n * (s2 * y2 - s3 * y1) - s2 * s2 * y0) / D;
+    const b = (y1 - c * s3) / s2;
+    const a = (y0 - c * s2) / n;
+    const at = (t: number) => a + b * (t - m0) + c * (t - m0) ** 2;
+    return { at, err: Math.sqrt(s.reduce((q, [t, y]) => q + (y - at(t)) ** 2, 0) / n) };
+  };
+  // An arc broken where a stem or a staff line crosses it is still one arc.
+  for (let i = 0; i < parts.length; i++)
+    for (let j = i + 1; j < parts.length; j++) {
+      const a = parts[i];
+      const b = parts[j];
+      const g = b[0][0] - a[a.length - 1][0];
+      if (g < 0 || g > U * 2.2 || Math.abs(b[0][1] - a[a.length - 1][1]) > U * 0.9) continue;
+      if (fit(a.concat(b)).err > 0.55) continue;
+      parts[i] = a.concat(b);
+      parts.splice(j--, 1);
+    }
+  const out: Curve[] = [];
+  for (const s of parts) {
+    const t0 = s[0][0];
+    const t1 = s[s.length - 1][0];
+    if (t1 - t0 < U * 1.1) continue;
+    const { at } = fit(s);
+    const y0 = at(t0) * CELL;
+    const y1 = at(t1) * CELL;
+    out.push({ x0: t0 * CELL, x1: t1 * CELL, y0, y1, bow: at((t0 + t1) / 2) * CELL - (y0 + y1) / 2 });
+  }
+  return out;
+}
+
+/** Ledger lines: looked for only where a note would need them. */
+function ledgers(ink: Ink, staves: StaffLines[], syms: Sym[]): HLine[] {
+  const out: HLine[] = [];
+  const seen = new Set<string>();
+  const row = (x0: number, x1: number, y: number) => {
+    let s = 0;
+    let n = 0;
+    for (let x = Math.max(0, Math.round(x0)); x <= Math.min(ink.w - 1, x1); x++) {
+      let v = 0;
+      for (let k = -1; k <= 1; k++) {
+        const Y = Math.round(y) + k;
+        if (Y >= 0 && Y < ink.h) v = Math.max(v, ink.d[Y * ink.w + x]);
+      }
+      s += v;
+      n++;
+    }
+    return n ? s / n : 0;
+  };
+  for (const h of syms) {
+    const head = h.cls === 'black' || h.cls === 'half' || h.cls === 'whole' || h.cls === 'xhead';
+    if (!head && h.cls !== 'restBar') continue;
+    const half = (h.x1 - h.x0) / 2;
+    for (const s of staves) {
+      if (h.rx < s.x0 - s.sp || h.rx > s.x1 + s.sp) continue;
+      const over = (s.lines[0] - h.ry) / s.sp;
+      const under = (h.ry - s.lines[4]) / s.sp;
+      const out1 = Math.max(over, under);
+      if (out1 < 0.75 || out1 > 7.2) continue;
+      for (let k = 1; k <= out1 + 0.3; k++) {
+        const y = over > 0 ? s.lines[0] - k * s.sp : s.lines[4] + k * s.sp;
+        const cx = (h.x0 + h.x1) / 2;
+        const id = `${Math.round(cx / 4)}.${Math.round(y)}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        // A little sticks out either side of the head, clear above and below. A stem spoils one side.
+        let hit = false;
+        for (const side of [-1, 1]) {
+          const a = cx + side * (half + 0.06 * SP);
+          const b = cx + side * (half + 0.24 * SP);
+          const on = row(Math.min(a, b), Math.max(a, b), y);
+          const off = (row(Math.min(a, b), Math.max(a, b), y - SP * 0.36) + row(Math.min(a, b), Math.max(a, b), y + SP * 0.36)) / 2;
+          if (on > 0.22 && on - off > 0.1) hit = true;
+        }
+        // Further along the same line there may be no head in the way at all.
+        if (!hit && k < out1 - 0.4 && row(cx - half * 0.7, cx + half * 0.7, y) - (row(cx - half * 0.7, cx + half * 0.7, y - SP * 0.4) + row(cx - half * 0.7, cx + half * 0.7, y + SP * 0.4)) / 2 > 0.14) hit = true;
+        if (hit || (!head && k >= out1 - 0.8)) out.push({ y, x0: cx - half - SP * 0.3, x1: cx + half + SP * 0.3, w: 1 });
+      }
+    }
+  }
+  return out;
+}
+
+export interface Picture {
+  symbols: PageSymbols;
+  flat: Flat;
+}
+
+/** Everything on a photographed page, or null when there is no music to be found on it. */
+export async function readPicture(g: Grey): Promise<Picture | null> {
+  const flat = flatten(g);
+  if (!flat) return null;
+  const ink = stretch(flat.ink);
+  const maps = await look(ink);
+  const syms = points(maps);
+  return {
+    flat,
+    symbols: {
+      width: ink.w, height: ink.h, staves: flat.staves, syms, vlines: strokes(maps, ink), hlines: ledgers(ink, flat.staves, syms),
+      beams: beams(maps), curves: arcs(maps), slants: [], words: [], exact: false,
+    },
+  };
+}
