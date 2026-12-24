@@ -292,6 +292,8 @@ export class PageLayout {
     for (const c of cut) {
       // A repeat sign right after the clef opens the first bar rather than closing one.
       const inside = this.anyMusic(group, owner, from, c.x);
+      // The upright of a 4, over and over down the page, makes a fair barline too. No bar is only a signature.
+      if (!inside && !p.exact && !c.startRep && !spans.length && c.x - x0 < sp * 14) continue;
       if (!inside && c.startRep && !spans.length) {
         begin = c;
         from = c.right;
@@ -384,7 +386,7 @@ export class PageLayout {
     const need = Math.max(1, Math.ceil(st.length * 0.6));
     const dots = p.syms.filter((d) => d.cls === 'dot');
     return groups
-      .filter((g) => new Set(g.map((f) => f.staff)).size >= need)
+      .filter((g) => new Set(g.map((f) => f.staff)).size >= need && (p.exact || g.some((f) => !f.stem)))
       .map((g) => {
         const x0 = Math.min(...g.map((f) => f.x - f.w / 2));
         const x1 = Math.max(...g.map((f) => f.x + f.w / 2));

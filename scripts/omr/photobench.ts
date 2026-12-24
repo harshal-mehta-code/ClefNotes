@@ -5,23 +5,13 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { compose } from '../../src/omr/compose';
 import { layoutPages } from '../../src/omr/layout';
 import { readPicture } from '../../src/omr/raster';
 import type { PageSymbols } from '../../src/omr/symbols';
+import { grey } from './grey';
 import { add, line, score, zero, type Tally } from './score';
 
-export async function grey(f: string) {
-  const i = await loadImage(fs.readFileSync(f));
-  const c = createCanvas(i.width, i.height);
-  const g = c.getContext('2d');
-  g.drawImage(i, 0, 0);
-  const p = g.getImageData(0, 0, i.width, i.height).data;
-  const d = new Uint8Array(i.width * i.height);
-  for (let k = 0; k < d.length; k++) d[k] = p[k * 4] * 0.3 + p[k * 4 + 1] * 0.59 + p[k * 4 + 2] * 0.11;
-  return { d, w: i.width, h: i.height };
-}
 const args = process.argv.slice(2);
 const shard = args.find((a) => a.startsWith('--shard='));
 if (!shard) {
