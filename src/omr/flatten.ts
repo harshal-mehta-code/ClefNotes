@@ -662,6 +662,22 @@ export function flatten(g: Grey): Flat | null {
   staves.sort((a, b) => a.y[mid | 0] - b.y[mid | 0]);
   staves = once();
 
+  // Past its own ends a stave was never seen. It goes on as its nearest whole neighbour does.
+  const wide = staves.filter((s) => s.x1 - s.x0 > long * 0.95);
+  for (const s of staves) {
+    const n = wide.filter((q) => q !== s).sort((a, b) => Math.abs(a.y[mid | 0] - s.y[mid | 0]) - Math.abs(b.y[mid | 0] - s.y[mid | 0]))[0];
+    if (!n) continue;
+    const l = Math.min(W - 1, Math.round(s.x0 + sp * 2));
+    const r = Math.max(0, Math.round(s.x1 - sp * 2));
+    const go = (from: number, x: number) => {
+      s.y[x] = s.y[from] + ((n.y[x] - n.y[from]) * s.s[from]) / n.s[from];
+      s.s[x] = (s.s[from] * n.s[x]) / n.s[from];
+    };
+    for (let x = 0; x < l; x++) go(l, x);
+    for (let x = r + 1; x < W; x++) go(r, x);
+    ends(lev, s);
+  }
+
   const tilt = uprights(lev, staves, sp);
 
   // --- the flat page -------------------------------------------------------------------------

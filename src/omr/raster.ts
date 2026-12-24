@@ -667,6 +667,15 @@ export function interpret(ink: Ink, staves: StaffLines[], maps: Maps): PageSymbo
   let vlines = strokes(maps, ink);
   vlines = wholeStems(ink, vlines, syms);
   const beamed = joinTips(ink, vlines, syms, beams(maps));
+  // Under the middle of a triplet stands its number, close enough to pass for more of the stem.
+  for (const v of vlines) {
+    const over = beamed.filter((b) => v.x > b.x0 + SP * 0.5 && v.x < b.x1 - SP * 0.5).map((b) => b.y0 + ((v.x - b.x0) / (b.x1 - b.x0)) * (b.y1 - b.y0)).filter((y) => y > v.y0 && y < v.y1);
+    const own = syms.filter((h) => (h.cls === 'black' || h.cls === 'xhead') && Math.min(Math.abs(h.x0 - v.x), Math.abs(h.x1 - v.x)) < SP * 0.45 && h.ry > v.y0 - SP && h.ry < v.y1 + SP).map((h) => h.ry);
+    if (!over.length || !own.length) continue;
+    const [first, last] = [Math.min(...over), Math.max(...over)];
+    if (Math.max(...own) < first && v.y1 - last > SP * 0.6 && v.y1 - last < SP * 4) v.y1 = last + SP * 0.25;
+    if (Math.min(...own) > last && first - v.y0 > SP * 0.6 && first - v.y0 < SP * 4) v.y0 = first - SP * 0.25;
+  }
   // The end of a beam is black, slanted and about the size of a notehead.
   const onBeam = new Set(syms.filter((h) => (h.cls === 'black' || h.cls === 'half') && beamed.some((b) => {
     if (h.rx < b.x0 - SP * 0.2 || h.rx > b.x1 + SP * 0.2 || b.x1 - b.x0 < SP) return false;
