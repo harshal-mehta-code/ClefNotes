@@ -1,7 +1,7 @@
 {
   "name": "ClefNotes",
   "short_name": "ClefNotes",
-  "description": "Drop in a PDF of sheet music and click any note to hear it.",
+  "description": "Reads sheet music from a PDF or a photo and plays it, part by part.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",

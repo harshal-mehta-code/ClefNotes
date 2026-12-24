@@ -6,7 +6,7 @@
   "cleanUrls": true,
   "rewrites": [
     {
-      "source": "/((?!assets/|icon\\.svg|manifest\\.webmanifest|sw\\.js|favicon\\.ico).*)",
+      "source": "/((?!assets/|icon\\.svg|example\\.pdf|manifest\\.webmanifest|sw\\.js|favicon\\.ico).*)",
       "destination": "/index.html"
     }
   ],
@@ -43,7 +43,7 @@
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-        { "key": "Permissions-Policy", "value": "microphone=(self), camera=(), geolocation=()" }
+        { "key": "Permissions-Policy", "value": "microphone=(), camera=(), geolocation=()" }
       ]
     }
   ]
