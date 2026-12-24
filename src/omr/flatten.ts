@@ -601,7 +601,10 @@ export function flatten(g: Grey): Flat | null {
   staves = staves.filter((s) => quality(lines, s) > 0.1);
   if (!staves.length) return null;
   const long = Math.max(...staves.map((s) => s.x1 - s.x0));
-  staves = staves.filter((s) => s.x1 - s.x0 > long * 0.12 && quality(lines, s) > (s.x1 - s.x0 > long * 0.6 ? 0.18 : 0.42));
+  const sure = staves.filter((s) => quality(lines, s) > 0.5);
+  // One that starts just where a certain one does is given the benefit of the doubt.
+  const flush = (s: Stave) => sure.some((o) => Math.abs(o.x0 - s.x0) < sp * 1.5);
+  staves = staves.filter((s) => s.x1 - s.x0 > long * 0.12 && quality(lines, s) > (s.x1 - s.x0 > long * 0.6 ? (flush(s) ? 0.1 : 0.18) : 0.42));
   if (!staves.length) return null;
   const mid = W / 2;
   // Two readings of one stave, or one nested in another.
@@ -655,6 +658,37 @@ export function flatten(g: Grey): Flat | null {
       }
       for (let k = 0; k < 3; k++) refine(lines, g, sp);
       if (quality(lines, { ...g, x0: Math.min(from, to), x1: Math.max(from, to) }) < 0.2) continue;
+      ends(lev, g);
+      Object.assign(s, g);
+    }
+  }
+  // Staves never meet. Where two do, one has strayed onto the other: the one whose bend is unlike the
+  // rest. From where it left its course it goes as the nearest of the others does.
+  for (const s of staves) {
+    for (const dir of [-1, 1]) {
+      const met = staves.find((o) => {
+        if (o === s || Math.abs(o.y[mid | 0] - s.y[mid | 0]) < sp * 4) return false;
+        for (let x = mid | 0; x > Math.max(s.x0, o.x0) && x < Math.min(s.x1, o.x1); x += dir) if (Math.abs(o.y[x] - s.y[x]) < sp * 3) return true;
+        return false;
+      });
+      if (!met) continue;
+      const n = staves.filter((o) => o !== s && o !== met && o.x1 - o.x0 > long * 0.9 && quality(lines, o) > 0.5).sort((a, b) => Math.abs(a.y[mid | 0] - s.y[mid | 0]) - Math.abs(b.y[mid | 0] - s.y[mid | 0]))[0];
+      if (!n) continue;
+      const bend = (o: Stave) => {
+        let far = 0;
+        for (let x = mid | 0; x > s.x0 && x < s.x1; x += dir) far = Math.max(far, Math.abs(o.y[x] - o.y[mid | 0] - n.y[x] + n.y[mid | 0]));
+        return far;
+      };
+      if (bend(s) < bend(met)) continue;
+      let c = mid | 0;
+      while (c > s.x0 && c < s.x1 && Math.abs(s.y[c] - s.y[mid | 0] - n.y[c] + n.y[mid | 0]) < sp * 0.9) c += dir;
+      c = Math.round(c - dir * sp * 3);
+      const g: Stave = { ...s, y: s.y.slice(), s: s.s.slice() };
+      for (let x = c; x >= 0 && x < W; x += dir) {
+        g.y[x] = s.y[c] + n.y[x] - n.y[c];
+        g.s[x] = (s.s[c] * n.s[x]) / n.s[c];
+      }
+      for (let k = 0; k < 3; k++) refine(lines, g, sp);
       ends(lev, g);
       Object.assign(s, g);
     }

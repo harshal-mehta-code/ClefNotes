@@ -685,6 +685,21 @@ export function interpret(ink: Ink, staves: StaffLines[], maps: Maps): PageSymbo
   // Where heads are stacked, the gaps between them make shapes of their own.
   const heads = syms.filter((h) => (h.cls === 'black' || h.cls === 'half' || h.cls === 'whole') && h.conf > 0.6);
   syms = syms.filter((a) => !/^(rest[4-9]|rest\d\d|sharp|flat|natural|dsharp)/.test(a.cls) || !heads.some((h) => Math.abs(h.rx - (a.x0 + a.x1) / 2) < SP * 0.45 && Math.abs(h.ry - (a.y0 + a.y1) / 2) < SP * 1.3 && h.conf > a.conf - 0.15));
+  // The hyphen in a sung word is as wide as a rest, but not as tall: a rest has ink all the way down.
+  const at = reader(ink);
+  syms = syms.filter((a) => {
+    if (!/^rest(4|8|16|32|64)$/.test(a.cls)) return true;
+    const [top, foot] = [Math.ceil(a.y0 + SP * 0.15), Math.floor(a.y1 - SP * 0.15)];
+    let rows = 0;
+    for (let y = top; y <= foot; y++) {
+      for (let x = a.x0 - SP * 0.15; x <= a.x1 + SP * 0.15; x++)
+        if (at(x, y) > 0.3) {
+          rows++;
+          break;
+        }
+    }
+    return rows > (foot - top + 1) * 0.6;
+  });
   // One shape read as two things: the likelier stands.
   const solo = syms.filter((a) => /^(rest|sharp|flat|natural|dsharp|dflat|xhead)/.test(a.cls));
   const lost = new Set(solo.filter((a) => solo.some((b) => b !== a && b.cls !== a.cls && b.conf > a.conf && Math.abs((a.x0 + a.x1 - b.x0 - b.x1) / 2) < SP * 0.45 && Math.abs((a.y0 + a.y1 - b.y0 - b.y1) / 2) < SP * 0.7)));

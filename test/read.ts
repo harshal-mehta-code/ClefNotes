@@ -45,7 +45,7 @@ check('every note of it has a place and a length', music.notes.every((n) => n.on
 
 // --- pictures of it -----------------------------------------------------------------------------
 const sung = (m: Music) => m.notes.map((n) => `${n.m} ${n.midi} ${n.on} ${n.dur}`);
-for (const [name, floor] of [['example-photo', 170], ['example-scan', 170]] as const) {
+for (const [name, floor] of [['example-photo', 180], ['example-scan', 180]] as const) {
   const p = await readPicture(await grey(`test/pictures/${name}.jpg`));
   const left = sung(music);
   let right = 0;

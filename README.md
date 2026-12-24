@@ -29,7 +29,21 @@ Keys: <kbd>Space</kbd> play, <kbd>←</kbd> <kbd>→</kbd> note by note, <kbd>�
 
 ## How well does it read?
 
-@@TABLE@@
+Measured note by note against the original scores: public-domain works and generated studies full of
+awkward rhythm, engraved by MuseScore, LilyPond and Verovio. "Bars right" is the hard one: every note and
+rest in the bar, with the right pitch, start and length.
+
+| | Pitch | + start | + length | Bars right |
+| --- | --- | --- | --- | --- |
+| PDF from notation software | 99.8% | 99.0% | 98.5% | 97.0% |
+| Scan | 97.8% | 93.7% | 91.9% | 89.1% |
+| Photograph | 97.5% | 91.7% | 90.2% | 87.2% |
+
+The picture figures are from works read for the first time, before anything was changed on their account.
+The PDF figures are from works kept apart from those the reader was built on, but re-measured after faults
+they showed were put right; at first sight they gave 98.2, 96.8, 96.2 and 92.1. Two things to keep in mind:
+the scans and photographs are simulated from clean engravings (tilt, curl, shadow, blur, noise), not taken
+with a camera, and dense piano music does worse than the average while songs and hymns do better.
 
 ## How it reads
 
