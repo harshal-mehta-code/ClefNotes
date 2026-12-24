@@ -278,6 +278,10 @@ function wholeStems(ink: Ink, lines: VLine[], syms: Sym[]): VLine[] {
         continue;
       }
     }
+    if (!own.length && v.y1 - v.y0 > SP * 2.5) {
+      v.y0 = walk(v.x, v.y0, -1, 0);
+      v.y1 = walk(v.x, v.y1, 1, 0);
+    }
     out.push(v);
   }
   return out;

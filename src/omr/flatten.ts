@@ -537,23 +537,31 @@ export function flatten(g: Grey): Flat | null {
     const q = [-1, 0, 1].map((k) => quality(lines, s, k));
     const k = q[0] > q[1] * 1.1 && q[0] >= q[2] ? -1 : q[2] > q[1] * 1.1 ? 1 : 0;
     if (k) s.y.forEach((_, x) => (s.y[x] += k * s.s[x]));
+    // Rows of ledger lines pass for a line of the stave. Theirs is broken, the real one runs through.
+    for (const d of [-1, 1]) {
+      const gain = runs(lines, s, 3 * d);
+      if (gain > 0.5 && gain > runs(lines, s, -2 * d) + 0.2) {
+        s.y.forEach((_, x) => (s.y[x] += d * s.s[x]));
+        break;
+      }
+    }
     ends(lev, s);
   });
 
   // Stray rules and rows of text do not hold a stave's shape for a stave's length.
+  staves = staves.filter((s) => quality(lines, s) > 0.1);
+  if (!staves.length) return null;
   const long = Math.max(...staves.map((s) => s.x1 - s.x0));
   staves = staves.filter((s) => s.x1 - s.x0 > long * 0.12 && quality(lines, s) > (s.x1 - s.x0 > long * 0.6 ? 0.18 : 0.42));
   if (!staves.length) return null;
   const mid = W / 2;
-  // Measured again now: the edge of a desk may have been the longest thing in the picture.
-  const span = Math.max(...staves.map((s) => s.x1 - s.x0));
   // One that has slipped across its own lines: sheets bend all of a piece, so a neighbour that fits
   // well shows how this one ought to run.
   const fit = staves.map((s) => quality(lines, s));
   const usual = median(fit);
   staves.forEach((s, i) => {
     if (fit[i] > usual * 0.8) return;
-    const by = staves.map((n, j) => ({ n, j, d: Math.abs(n.y[mid | 0] - s.y[mid | 0]) })).filter(({ n, j }) => j !== i && fit[j] > usual * 0.9 && n.x1 - n.x0 > span * 0.9).sort((a, b) => a.d - b.d).slice(0, 2);
+    const by = staves.map((n, j) => ({ n, j, d: Math.abs(n.y[mid | 0] - s.y[mid | 0]) })).filter(({ n, j }) => j !== i && fit[j] > usual * 0.9 && n.x1 - n.x0 > long * 0.9).sort((a, b) => a.d - b.d).slice(0, 2);
     for (const { n } of by) {
       let top = 0;
       let best: Stave | null = null;
@@ -573,7 +581,7 @@ export function flatten(g: Grey): Flat | null {
     }
   });
   // One lost halfway, under a run of chords, carries on beside its neighbours if the lines do.
-  const whole = staves.filter((s) => s.x1 - s.x0 > span * 0.93);
+  const whole = staves.filter((s) => s.x1 - s.x0 > long * 0.93);
   for (const s of whole.length ? staves : []) {
     if (whole.includes(s)) continue;
     const n = whole.reduce((a, b) => (Math.abs(a.y[mid | 0] - s.y[mid | 0]) < Math.abs(b.y[mid | 0] - s.y[mid | 0]) ? a : b));
@@ -800,6 +808,21 @@ function quality(t: Ink, s: Stave, shift = 0): number {
     if (lines >= 4 && gaps >= 3) good += lines === 5 ? 1 : 0.6;
   }
   return good / Math.max(1, n);
+}
+
+/** How much of its length one line, counted from the middle one, is really there. */
+function runs(t: Ink, s: Stave, k: number): number {
+  let on = 0;
+  let n = 0;
+  for (let x = Math.ceil(s.x0); x < s.x1; x += 2, n++) {
+    const c = Math.round(s.y[x] + k * s.s[x]);
+    for (let v = c - 1; v <= c + 1; v++)
+      if (v >= 0 && v < t.h && t.d[v * t.w + x] > 0) {
+        on++;
+        break;
+      }
+  }
+  return on / Math.max(1, n);
 }
 
 /** Walk each end in or out to where the lines actually stop. */
